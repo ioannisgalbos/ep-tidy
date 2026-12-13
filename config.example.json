@@ -1,9 +1,9 @@
 {
-  "library_root": "~/Music/EPs",
+  "library_root": "~/Music",
   "tidy_skip": ["MY MUSIC", "MIXES & LIVESETS", "_INBOX", "_processed"],
 
-  "inbox": "~/Music/EPs/_INBOX",
-  "library": "~/Music/EPs",
+  "inbox": "~/Music/_INBOX",
+  "library": "~/Music",
   "beets_config": "~/.config/beets/config.yaml",
   "beet": "beet",
   "register_in_beets": true,

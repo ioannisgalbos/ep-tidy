@@ -138,6 +138,7 @@ git clone https://github.com/ioannisgalbos/ep-tidy.git
 cd ep-tidy
 ./install.sh              # installs into ~/bin
 ./install.sh ~/.local/bin # or into another directory
+./install.sh --root "~/Music/Library"   # also set your music folder (only if no config exists yet)
 ```
 
 `install.sh` copies the script to the target directory, creates the `ep-tidy` symlink, checks the
@@ -148,6 +149,37 @@ mkdir -p ~/bin
 cp ep-import ~/bin/ && chmod +x ~/bin/ep-import
 ln -sf ~/bin/ep-import ~/bin/ep-tidy
 ```
+
+## Choose your music folder
+
+By default the library root (your music folder, the one that holds your genre folders) is `~/Music`.
+There are three ways to point the tools somewhere else. If more than one is set, the first wins:
+
+1. **`--root DIR`** on the command line, for a single run:
+   ```sh
+   ep-tidy --root "/Volumes/Records/Music" --dry-run
+   ep-import --root "~/Music/Library" --dry-run
+   ```
+2. **The environment variable `EP_TIDY_ROOT`**, for a shell session or your shell startup file:
+   ```sh
+   export EP_TIDY_ROOT="/Volumes/Records/Music"
+   ep-tidy --dry-run
+   ```
+3. **The config file** `~/.config/ep-import/config.json`: set `library_root` (used by `ep-tidy`) and
+   `library` (used by `ep-import`). `install.sh --root DIR` writes this for you when no config exists
+   yet, and `install.sh` asks for the folder when run in a terminal. An existing config is never overwritten.
+   ```json
+   { "library_root": "~/Music/Library", "library": "~/Music/Library" }
+   ```
+
+If none of these is set, `~/Music` is used.
+
+- `--root` and `EP_TIDY_ROOT` apply to both `ep-tidy` and `ep-import`: they set the root that `ep-tidy`
+  works under and the library that `ep-import` copies into. The inbox moves to `<root>/_INBOX` too,
+  unless the config points `inbox` somewhere outside your library.
+- `ep-tidy --show-config` and `ep-import --show-config` print the effective root and where it came from
+  (`--root`, `EP_TIDY_ROOT`, `config (...)` or `default`).
+- `~` and relative paths are accepted.
 
 ## Quick start
 
@@ -178,7 +210,8 @@ PATH      library root, genre folder, _A folder, sub-bucket folder, one release 
 --force         allow paths outside library_root (then --genre is needed if it cannot be inferred)
 --undo FILE     reverse the renames of an undo log; FILE can be "last"
 --verbose, -v   also list releases that are already fine
---show-config   print the effective configuration
+--root DIR      your music folder (overrides EP_TIDY_ROOT and the config)
+--show-config   print the effective configuration and where the root comes from
 ```
 
 ## Folder layout assumptions
@@ -250,6 +283,7 @@ you give it. Use it when the source should stay untouched.
 ep-import [--dry-run]                                  process everything in the inbox
 ep-import --genre "jazz" [--a-class] [--dry-run] PATH...
 ep-import --no-beets ...                               skip beets registration
+ep-import --root DIR                                   your music folder (overrides EP_TIDY_ROOT and the config)
 ep-import --show-config
 ```
 
@@ -281,10 +315,10 @@ cp config.example.json ~/.config/ep-import/config.json
 
 | Key | Default | Used by | Meaning |
 |---|---|---|---|
-| `library_root` | `~/Music/EPs` | ep-tidy | Top of the library, the folder that holds your genre folders. Change it if your collection lives elsewhere, e.g. `~/Music` or an external drive. |
+| `library_root` | `~/Music` | ep-tidy | Your music folder: the top of the library, holding your genre folders. See [Choose your music folder](#choose-your-music-folder). |
 | `tidy_skip` | `MY MUSIC`, `MIXES & LIVESETS`, `_INBOX`, `_processed` | ep-tidy | Folder names skipped when tidying a larger folder. |
-| `inbox` | `~/Music/EPs/_INBOX` | ep-import | Inbox folder. |
-| `library` | `~/Music/EPs` | ep-import | Where copies are filed. |
+| `inbox` | `~/Music/_INBOX` | ep-import | Inbox folder. |
+| `library` | `~/Music` | ep-import | Where copies are filed. |
 | `beets_config` | `~/.config/beets/config.yaml` | ep-import | Passed to `beet -c` if the file exists. |
 | `beet` | `beet` | ep-import | beets command or path. |
 | `register_in_beets` | `true` | ep-import | Register copied releases in beets when `beet` is available. |

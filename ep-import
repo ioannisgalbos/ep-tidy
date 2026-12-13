@@ -75,13 +75,13 @@ except Exception:
     pass
 STASH_NAME = "removed"
 DEFAULTS = {
-    "inbox": "~/Music/EPs/_INBOX",
-    "library": "~/Music/EPs",
+    "inbox": "~/Music/_INBOX",
+    "library": "~/Music",
     "beets_config": "~/.config/beets/config.yaml",
     "beet": "beet",
     "python": "",
     "register_in_beets": True,
-    "library_root": "~/Music/EPs",
+    "library_root": "~/Music",
     "tidy_skip": ["MY MUSIC", "MIXES & LIVESETS", "_INBOX", "_processed"],
 }
 AUDIO_EXT = {".mp3", ".flac", ".wav", ".aiff", ".aif", ".m4a", ".ape", ".ogg"}
@@ -103,14 +103,48 @@ def out(msg=""):
     print(msg)
     LOG.append(msg)
 
-def load_conf():
+def load_conf(cli_root=None, mode="tidy"):
+    """Load the config and resolve the music folder (library root).
+
+    Precedence: --root > $EP_TIDY_ROOT > config file > default (~/Music).
+    ep-tidy uses library_root; ep-import uses library. When --root or EP_TIDY_ROOT is given it
+    replaces both, and also the inbox if the inbox is the default one or sits inside the old root.
+    """
     c = dict(DEFAULTS)
+    fromfile = {}
     if os.path.exists(CONF_PATH):
         with open(CONF_PATH) as fh:
-            c.update(json.load(fh))
+            fromfile = json.load(fh)
+        c.update(fromfile)
     for k in ("inbox", "library", "beets_config", "beet", "library_root"):
         c[k] = os.path.expanduser(c[k])
+    key = "library_root" if mode == "tidy" else "library"
+    env_root = os.environ.get("EP_TIDY_ROOT")
+    if cli_root:
+        root, src = cli_root, "--root"
+    elif env_root:
+        root, src = env_root, "EP_TIDY_ROOT"
+    else:
+        root = c[key]
+        src = "config (%s: %s)" % (CONF_PATH, key) if key in fromfile else "default"
+    root = os.path.abspath(os.path.expanduser(root))
+    if cli_root or env_root:
+        old_roots = [c["library_root"], c["library"]]
+        inbox = c["inbox"]
+        if "inbox" not in fromfile or any(inbox == os.path.join(r, "_INBOX") or inbox.startswith(r.rstrip(os.sep) + os.sep) for r in old_roots):
+            inbox = os.path.join(root, "_INBOX")
+        c["inbox"] = inbox
+        c["library_root"] = root
+        c["library"] = root
+    c["_root"] = root
+    c["_root_source"] = src
     return c
+
+def show_conf(conf):
+    shown = {k: v for k, v in conf.items() if not k.startswith("_")}
+    print(json.dumps(shown, indent=2))
+    print("config file:", CONF_PATH)
+    print("effective root: %s  (from %s)" % (conf["_root"], conf["_root_source"]))
 
 def nfc(s):
     return unicodedata.normalize("NFC", str(s or "")).replace("\xa0", " ")
@@ -1059,17 +1093,17 @@ def main_tidy(argv):
     ap.add_argument("--force", action="store_true", help="allow paths outside library_root")
     ap.add_argument("--undo", metavar="FILE", help="reverse the renames of an undo log (FILE or 'last')")
     ap.add_argument("--verbose", "-v", action="store_true", help="also list releases that are already fine")
-    ap.add_argument("--show-config", action="store_true")
+    ap.add_argument("--root", metavar="DIR", help="your music folder (library root); overrides EP_TIDY_ROOT and the config")
+    ap.add_argument("--show-config", action="store_true", help="print the effective configuration and where the root comes from")
     a = ap.parse_args(argv)
-    conf = load_conf()
+    conf = load_conf(a.root, "tidy")
     if a.show_config:
-        print(json.dumps(conf, indent=2)); print("config file:", CONF_PATH); return 0
+        show_conf(conf); return 0
     if a.undo:
         return tidy_undo(a.undo, a.dry_run)
-    root = conf["library_root"]
-    conf["_root"] = root
+    root = conf["_root"]
     out("ep-tidy %s(%s)" % ("DRY RUN - nothing will be changed " if a.dry_run else "", datetime.datetime.now().strftime("%Y-%m-%d %H:%M")))
-    out("library root: %s" % root)
+    out("library root: %s  (from %s)" % (root, conf["_root_source"]))
     if not os.path.isdir(root) and not a.force:
         out("library root does not exist: %s (set library_root in %s)" % (root, CONF_PATH)); return 1
     jobs = []
@@ -1117,13 +1151,14 @@ def main():
     ap.add_argument("--a-class", action="store_true", help="file under the genre's _A (favourites) folder")
     ap.add_argument("--dry-run", "-n", action="store_true", help="only show what would happen")
     ap.add_argument("--no-beets", action="store_true", help="do not register in the beets database")
-    ap.add_argument("--show-config", action="store_true")
+    ap.add_argument("--root", metavar="DIR", help="your music folder (the library copies are filed into); overrides EP_TIDY_ROOT and the config")
+    ap.add_argument("--show-config", action="store_true", help="print the effective configuration and where the root comes from")
     a = ap.parse_args()
-    conf = load_conf()
+    conf = load_conf(a.root, "import")
     if a.no_beets:
         conf["register_in_beets"] = False
     if a.show_config:
-        print(json.dumps(conf, indent=2)); print("config file:", CONF_PATH); return 0
+        show_conf(conf); return 0
     dry = a.dry_run
     out("ep-import %s(%s)" % ("DRY RUN - nothing will be changed " if dry else "", datetime.datetime.now().strftime("%Y-%m-%d %H:%M")))
     out("library: %s" % conf["library"])

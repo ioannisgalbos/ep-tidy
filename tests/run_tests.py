@@ -11,7 +11,7 @@ library_root, the ep-import copy and inbox modes, and the missing-dependency mes
 Needs: python3 with mutagen and mediafile, and ffmpeg (to make the silent test files).
 Everything happens in a temporary folder; your real library and config are not touched.
 """
-import json, os, shutil, subprocess, sys, tempfile
+import json, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -42,6 +42,50 @@ def listing(root):
             out.append(os.path.relpath(os.path.join(r, n), root))
     return sorted(out)
 
+
+# ---------------------------------------------------------------- root precedence
+def test_root(check):
+    tmp = tempfile.mkdtemp(prefix="ep-tidy-root-")
+    home = os.path.join(tmp, "home")
+    os.makedirs(os.path.join(home, ".config", "ep-import"))
+    cfg = os.path.join(home, ".config", "ep-import", "config.json")
+    base = dict(os.environ, HOME=home, EP_PYTHON=PY)
+    base.pop("EP_CONFIG", None); base.pop("EP_TIDY_ROOT", None)
+    def show(prog, *args, **extra):
+        env = dict(base, **extra)
+        p = subprocess.run([PY, prog, "--show-config"] + list(args), env=env, capture_output=True, text=True, cwd=tmp)
+        m = re.search(r"effective root: (.*)  \(from (.*)\)$", p.stdout, re.M)
+        return (m.group(1), m.group(2)) if m else ("?", p.stdout + p.stderr)
+    import re as _re
+    default = os.path.join(home, "Music")
+    for prog, name in ((TIDY, "ep-tidy"), (SCRIPT, "ep-import")):
+        if os.path.exists(cfg):
+            os.remove(cfg)
+        r = show(prog)
+        check("%s: default root is ~/Music" % name, r == (default, "default"), str(r))
+        with open(cfg, "w") as fh:
+            json.dump({"library_root": os.path.join(tmp, "cfgroot"), "library": os.path.join(tmp, "cfgroot")}, fh)
+        r = show(prog)
+        check("%s: config root used" % name, r[0] == os.path.join(tmp, "cfgroot") and r[1].startswith("config"), str(r))
+        r = show(prog, EP_TIDY_ROOT=os.path.join(tmp, "envroot"))
+        check("%s: env overrides config" % name, r == (os.path.join(tmp, "envroot"), "EP_TIDY_ROOT"), str(r))
+        r = show(prog, "--root", os.path.join(tmp, "cliroot"), EP_TIDY_ROOT=os.path.join(tmp, "envroot"))
+        check("%s: --root overrides env and config" % name, r == (os.path.join(tmp, "cliroot"), "--root"), str(r))
+        os.remove(cfg)
+        r = show(prog, EP_TIDY_ROOT="~/elsewhere")
+        check("%s: env overrides default, ~ expanded" % name, r == (os.path.join(home, "elsewhere"), "EP_TIDY_ROOT"), str(r))
+    # --root really changes where ep-tidy works
+    lib = os.path.join(tmp, "cliroot")
+    os.makedirs(os.path.join(lib, "JAZZ", "Foo - Bar [Lab 1] 2001"))
+    outside = os.path.join(tmp, "other")
+    os.makedirs(outside)
+    env = dict(base)
+    p = subprocess.run([PY, TIDY, "--root", lib, "--dry-run", outside], env=env, capture_output=True, text=True, cwd=tmp)
+    check("--root: paths outside the chosen root are refused", p.returncode == 2 and "REFUSED" in p.stdout, p.stdout)
+    p = subprocess.run([PY, TIDY, "--root", lib, "--dry-run", lib], env=env, capture_output=True, text=True, cwd=tmp)
+    check("--root: the chosen root is used", ("library root: %s  (from --root)" % lib) in p.stdout, p.stdout)
+    shutil.rmtree(tmp, ignore_errors=True)
+
 def main():
     if not shutil.which("ffmpeg"):
         sys.exit("tests need ffmpeg to generate the silent test files")
@@ -50,6 +94,7 @@ def main():
     lib = os.path.join(tmp, "EPs")
     env = dict(os.environ, HOME=home, EP_PYTHON=PY)
     env.pop("EP_CONFIG", None)
+    env.pop("EP_TIDY_ROOT", None)
     def run(*args, cwd=lib, prog=TIDY):
         p = subprocess.run([PY, prog] + list(args), cwd=cwd, env=env, capture_output=True, text=True)
         return p.returncode, p.stdout + p.stderr
@@ -155,6 +200,7 @@ def main():
     rc, o = run("--dry-run", cwd=os.path.join(tmp, "lib"))
     check("ep-tidy leaves ep-import output unchanged", "0 changed" in o, o[-300:])
 
+    test_root(check)
     shutil.rmtree(tmp, ignore_errors=True)
     print("\n%d passed, %d failed" % (sum(results), len(results) - sum(results)))
     return 0 if all(results) else 1

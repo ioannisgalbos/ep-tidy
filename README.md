@@ -47,7 +47,7 @@ the featured artist moves from the title into the artist.
 More examples, one per genre folder:
 
 ```
-ROCK/Copper Lanterns - Hollow Pines [Fernwood 004] 2008/
+ROCK/copper lanterns - hollow pines [fernwood fw004] 2008/
   01 - copper lanterns - hollow pines.mp3          # numbered tracks when there are no vinyl sides
   02 - copper lanterns - quiet roads.mp3
   cover.jpg

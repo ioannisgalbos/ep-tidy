@@ -83,6 +83,14 @@ DEFAULTS = {
     "register_in_beets": True,
     "library_root": "~/Music",
     "tidy_skip": ["MY MUSIC", "MIXES & LIVESETS", "_INBOX", "_processed"],
+    "folder_format": "",
+    "track_format": "",
+    "lowercase": True,
+    "layout": "",
+    "genre_from_tags": False,
+    "unknown_year": "unknown year",
+    "unknown_label": "unknown label",
+    "unknown_other": "unknown",
 }
 AUDIO_EXT = {".mp3", ".flac", ".wav", ".aiff", ".aif", ".m4a", ".ape", ".ogg"}
 IMG_EXT = {".jpg", ".jpeg", ".png", ".gif"}
@@ -268,6 +276,7 @@ def read_track(path):
     m = re.match(r"^\s*(aa\d{0,2}|[a-h]\d{0,2})(?:\b|/)", rawtrk, re.I)
     t["tag_side"] = m.group(1).lower() if m else None
     t["fn"] = parse_filename(os.path.splitext(os.path.basename(path))[0], t["artist"] or t["albumartist"])
+    t["genre_tag"] = (g("genre") or "").strip()
     t["marker"] = bool(first(raw, ["eptidy", "txxx:eptidy"]))
     t["has_tags"] = bool(t["artist"] or t["title"] or t["album"])
     return t
@@ -312,7 +321,8 @@ def junk_title(s):
 
 def pick_title(tag, fn):
     """Tag title is normally the cleanest; use the file name when the tag is download junk or only differs by punctuation."""
-    tag, fn = clean(tag), clean(fn)
+    cl = clean if FMT["lowercase"] else case_clean
+    tag, fn = cl(tag), cl(fn)
     if not tag:
         return fn
     if not fn:
@@ -388,14 +398,18 @@ def plan_release(tracks, folder_name, flags, ignore_album=False):
             flags.append("no year: omitted")
     if va:
         artist = "va"
-    title = fix_release_title(clean(title))
+    title = fix_release_title(clean(title) if FMT["lowercase"] else case_clean(title))
     name = "%s - %s" % (clean(artist), title) if clean(artist) else title
     if bracket and clean(bracket).strip("[] "):
         name += " [%s]" % clean(bracket).replace("[", "(").replace("]", ")")
     if year:
         name += " %d" % int(year)
     info = dict(artist=artist, title=title, label=label, catno=catno, year=year, va=va, use_folder=use_folder,
-                album_tag="" if ignore_album else raw_album, aart=aart, ignore_album=ignore_album)
+                album_tag="" if ignore_album else raw_album, aart=aart, ignore_album=ignore_album,
+                bracket=None if (label and catno and not use_folder) else bracket,
+                tag_label=label, tag_catno=catno)
+    if custom_folder_format() or not FMT["lowercase"]:
+        name = custom_folder_name(info, FMT.get("_genre", ""), FMT.get("_fav", False))
     return name, info
 
 def track_name(t, idx, multi_disc, flags, info, folder_old):
@@ -410,8 +424,9 @@ def track_name(t, idx, multi_disc, flags, info, folder_old):
         prefix = "%d-%02d" % (disc, num) if disc else "%02d" % num
         if not (t["track"] or fn["num"]):
             flags.append("%s: no track number, used position %02d" % (base, idx))
-    tag_art = clean(t["artist"] or t["albumartist"])
-    fa = clean(fn["artist"])
+    cl = clean if FMT["lowercase"] else case_clean
+    tag_art = cl(t["artist"] or t["albumartist"])
+    fa = cl(fn["artist"])
     artist = tag_art or fa
     if (tag_art and fa and len(fa) > 2 and not fa.isdigit() and not related(tag_art, fa)
             and norm_alnum(tag_art) != norm_alnum(fa)):
@@ -423,6 +438,8 @@ def track_name(t, idx, multi_disc, flags, info, folder_old):
     if not info["va"] and rel and artist and artist != rel and strip_accents(artist) == strip_accents(rel):
         artist = rel
     title = pick_title(t["title"], fn["title"])
+    if not FMT["lowercase"]:
+        title = case_clean(title)
     title, x = pull_feat(title)
     if x and artist and "feat. " not in artist:
         artist = "%s feat. %s" % (artist, x)
@@ -439,7 +456,10 @@ def track_name(t, idx, multi_disc, flags, info, folder_old):
         flags.append("%s: no tags, names from file name" % base)
     new_artist = artist if artist and norm_alnum(artist) != norm_alnum(t["artist"]) else None
     name = "%s - %s - %s" % (prefix, artist, title) if artist else "%s - %s" % (prefix, title)
-    return name + t["ext"], new_artist, title
+    name = name + t["ext"]
+    if custom_track_format() or not FMT["lowercase"]:
+        name = custom_track_name(name, t, prefix, artist, title, info, FMT.get("_genre", ""), FMT.get("_fav", False))
+    return name, new_artist, title
 
 EXTRA_KEYS = {"cover", "front", "back", "cd", "artwork", "proof", "inlay", "label", "booklet", "insert", "info",
               "tracklist", "inside", "sleeve"}
@@ -599,7 +619,8 @@ def write_tags(path, info, tinfo, genre, flags):
             mf.catalognum = info["catno"]
         if info["year"]:
             mf.year = int(info["year"])
-        mf.genre = clean(genre)
+        if genre:
+            mf.genre = clean(genre)
         try:
             mf.eptidy = "1"
         except Exception:
@@ -635,6 +656,7 @@ def run_job(job, conf, dry, stats):
         out("  ! no audio in %s" % job.get("src"))
         stats["failed"] += 1
         return False
+    set_ctx(job["genre"], job["aclass"])
     name, info = plan_release(tracks, folder_name, flags, job.get("ignore_album", False))
     gdir = genre_dir(conf["library"], job["genre"])
     dest = os.path.join(gdir, "_A", name) if job["aclass"] else os.path.join(gdir, name)
@@ -692,6 +714,147 @@ def run_job(job, conf, dry, stats):
             out("     ! beets registration failed: " + (msg[-1][:200] if msg else "unknown error"))
             stats["beets_failed"] += 1
     return True
+
+# ---------------------------------------------------------------- templates and layout
+FMT = dict(folder_format=None, track_format=None, lowercase=True, layout="", genre_from_tags=False,
+           unknown_year="unknown year", unknown_label="unknown label", unknown_other="unknown")
+DEFAULT_FOLDER_FORMAT = "{artist} - {title} [{label} {catno}] {year}"
+DEFAULT_TRACK_FORMAT = "{prefix} - {artist} - {title}"
+PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
+FORMAT_KEYS = ("folder_format", "track_format", "lowercase", "layout", "genre_from_tags",
+               "unknown_year", "unknown_label", "unknown_other")
+
+def setup_formats(conf, a=None):
+    for k in FORMAT_KEYS:
+        if k in conf:
+            FMT[k] = conf[k]
+    if a is not None:
+        for k in ("folder_format", "track_format", "layout"):
+            v = getattr(a, k, None)
+            if v:
+                FMT[k] = v
+        if getattr(a, "no_lowercase", False):
+            FMT["lowercase"] = False
+    FMT["lowercase"] = bool(FMT["lowercase"])
+
+def custom_folder_format():
+    return bool(FMT["folder_format"]) and FMT["folder_format"] != DEFAULT_FOLDER_FORMAT
+
+def custom_track_format():
+    return bool(FMT["track_format"]) and FMT["track_format"] != DEFAULT_TRACK_FORMAT
+
+def sanitize(s):
+    s = nfc(s).replace("/", "-").replace(":", "-").replace("\\", "-")
+    s = "".join(ch for ch in s if ch >= " " and ch != "\x7f")
+    return re.sub(r"\s+", " ", s).strip()
+
+def case_clean(s):
+    """Like clean(), but keeps the original case."""
+    s = sanitize(s).lstrip(".").strip()
+    return FEAT_RE.sub("feat. ", s)
+
+def cased(s):
+    return clean(s) if FMT["lowercase"] else case_clean(s)
+
+def render_template(tpl, vals):
+    """Fill {placeholders}. A [...] or (...) group whose placeholders are all empty is dropped,
+    empty placeholders disappear, and leftover double spaces are collapsed."""
+    def group(m):
+        inner = m.group(2)
+        keys = PLACEHOLDER_RE.findall(inner)
+        if keys and not any(str(vals.get(k, "")).strip() for k in keys):
+            return ""
+        return m.group(1) + PLACEHOLDER_RE.sub(lambda p: str(vals.get(p.group(1), "")), inner) + m.group(3)
+    s = re.sub(r"(\[)([^\[\]]*)(\])|(\()([^()]*)(\))", lambda m: group(_Norm(m)), tpl)
+    s = PLACEHOLDER_RE.sub(lambda p: str(vals.get(p.group(1), "")), s)
+    s = re.sub(r"\s+", " ", s).strip()
+    s = re.sub(r"\s+([\]\)])", r"\1", s)
+    s = re.sub(r"([\[\(])\s+", r"\1", s)
+    return s
+
+class _Norm:
+    """Normalise the two alternatives of the group regex to (open, inner, close)."""
+    def __init__(self, m):
+        if m.group(1) is not None:
+            self._g = (m.group(1), m.group(2), m.group(3))
+        else:
+            self._g = (m.group(4), m.group(5), m.group(6))
+    def group(self, i):
+        return self._g[i - 1]
+
+def check_template(tpl, allowed, what):
+    bad = [k for k in PLACEHOLDER_RE.findall(tpl) if k not in allowed]
+    if bad:
+        raise ValueError("unknown placeholder %s in %s %r (known: %s)" % (", ".join("{%s}" % b for b in bad), what, tpl, ", ".join(sorted(allowed))))
+    if tpl.count("[") != tpl.count("]") or tpl.count("(") != tpl.count(")"):
+        raise ValueError("unbalanced brackets in %s %r" % (what, tpl))
+
+FOLDER_FIELDS = {"artist", "albumartist", "title", "label", "catno", "year", "genre", "initial", "favourite"}
+TRACK_FIELDS = FOLDER_FIELDS | {"side", "nn", "disc", "prefix", "trackartist", "tracktitle"}
+LAYOUT_FIELDS = FOLDER_FIELDS | {"release"}
+
+def initial_of(artist):
+    s = strip_accents(cased(artist)).strip()
+    return s[0].lower() if s and FMT["lowercase"] else (s[0].upper() if s else "")
+
+def folder_values(info, genre, favourite):
+    artist = cased(info["artist"]) if not info.get("va") else ("va" if FMT["lowercase"] else "VA")
+    if info.get("va"):
+        artist = cased("va")
+    label, catno = cased(info.get("label") or ""), cased(info.get("catno") or "")
+    if not label and not catno and info.get("bracket"):
+        label = cased(info["bracket"])
+    year = str(int(info["year"])) if info.get("year") else ""
+    return dict(artist=artist, albumartist=cased(info.get("aart") or info["artist"]), title=cased(info["title"]),
+                label=label, catno=catno, year=year, genre=cased(genre or ""), initial=initial_of(info["artist"]),
+                favourite="_A" if favourite else "")
+
+def custom_folder_name(info, genre, favourite):
+    vals = folder_values(info, genre, favourite)
+    name = render_template(FMT["folder_format"] or DEFAULT_FOLDER_FORMAT, vals)
+    return sanitize(name).strip(". ") or cased(info["title"]) or "untitled"
+
+def custom_track_name(default_name, t, prefix, artist, title, info, genre, favourite):
+    ext = t["ext"]
+    vals = folder_values(info, genre, favourite)
+    side = prefix if re.match(r"^[a-h]", prefix) else ""
+    m = re.match(r"^(?:(\d+)-)?(\d+)$", prefix)
+    vals.update(side=side, nn=m.group(2) if m else "", disc=(m.group(1) or "") if m else "", prefix=prefix,
+                trackartist=artist if FMT["lowercase"] else case_clean(artist), tracktitle=title if FMT["lowercase"] else case_clean(title),
+                artist=artist if FMT["lowercase"] else case_clean(artist), title=title if FMT["lowercase"] else case_clean(title))
+    if not artist:
+        vals["artist"] = ""
+    name = sanitize(render_template(FMT["track_format"] or DEFAULT_TRACK_FORMAT, vals)).strip(". ")
+    return (name or os.path.splitext(default_name)[0]) + ext
+
+def layout_segments(layout, info, genre, favourite, release_name):
+    vals = folder_values(info, genre, favourite)
+    vals["release"] = release_name
+    segs = []
+    for raw in layout.replace("\\", "/").split("/"):
+        raw = raw.strip()
+        if not raw:
+            continue
+        keys = PLACEHOLDER_RE.findall(raw)
+        if keys == ["favourite"] and not vals["favourite"]:
+            continue
+        def fill(p):
+            k = p.group(1)
+            v = str(vals.get(k, "")).strip()
+            if v:
+                return v
+            if k == "favourite":
+                return ""
+            return FMT.get("unknown_" + k) or FMT["unknown_other"]
+        seg = PLACEHOLDER_RE.sub(fill, raw)
+        # a group like [{label}] is left as written; just clean up
+        seg = sanitize(seg).strip(". ")
+        if not seg:
+            seg = FMT["unknown_other"]
+        if seg in (".", ".."):
+            seg = FMT["unknown_other"]
+        segs.append(seg)
+    return segs
 
 # ---------------------------------------------------------------- ep-tidy (in place)
 STRICT_FOLDER = re.compile(r"^[^\[\]]+?(?: \[[^\[\]]+\])?(?: (?:19|20)\d\d)?$")
@@ -777,8 +940,19 @@ def undo_write(ops, conf_dir=None):
                        note="renames only; tag changes cannot be undone", ops=ops), fh, indent=1, ensure_ascii=False)
     return p
 
+def set_ctx(genre, favourite):
+    FMT["_genre"], FMT["_fav"] = genre, favourite
+
+def path_favourite(path, root):
+    try:
+        parts = os.path.relpath(path, root).split(os.sep)
+    except ValueError:
+        return False
+    return any(x.upper() == "_A" for x in parts[:-1])
+
 def tidy_release(rd, genre, conf, a, ops, taken_dirs, stats):
     flags = []
+    set_ctx(genre, path_favourite(rd, conf["_root"]) or bool(getattr(a, "a_class", False)))
     folder_name = os.path.basename(rd)
     parent = os.path.dirname(rd)
     audio, extras, junk, subdirs = [], [], [], []
@@ -813,10 +987,13 @@ def tidy_release(rd, genre, conf, a, ops, taken_dirs, stats):
         return [] if rel == "." else [clean(x) for x in rel.split(os.sep)]
     for i, t in enumerate(tracks, 1):
         base = os.path.basename(t["path"])
-        if t["marker"] and strict_track(base):
+        if t["marker"] and strict_track(base) and not (custom_track_format() or not FMT["lowercase"]):
             items.append(("track", t, os.path.join(rd, *newdir(t["path"]), base), None))
             continue
         newname, new_artist, title = track_name(t, i, multi, flags, info, folder_name)
+        if t["marker"] and newname == base and (custom_track_format() or not FMT["lowercase"]):
+            items.append(("track", t, os.path.join(rd, *newdir(t["path"]), base), None))
+            continue
         items.append(("track", t, os.path.join(rd, *newdir(t["path"]), newname),
                       dict(new_artist=new_artist, title=title, num=t["fn"]["num"])))
     imgs = [p for p in extras if os.path.splitext(p)[1].lower() in IMG_EXT]
@@ -923,6 +1100,7 @@ def stash_junk(p, ops):
 
 def tidy_loose(job, genre, conf, a, ops, stats):
     flags = []
+    set_ctx(genre, path_favourite(os.path.join(job["parent"], "x"), conf["_root"]) or bool(getattr(a, "a_class", False)))
     parent = job["parent"]
     tracks = sorted(job["tracks"], key=lambda t: t["path"])
     name, info = plan_release(tracks, None, flags, job.get("ignore_album", False))
@@ -964,7 +1142,20 @@ def tidy_collect(path, root, a, conf, jobs):
         return False
     parts = [] if (rp == rr or not inside) else os.path.relpath(rp, rr).split(os.sep)
     aclass = a.a_class or any(x.upper() == "_A" for x in parts)
+    tagmode = bool(FMT["layout"]) or bool(FMT["genre_from_tags"])
     skip = {x.casefold() for x in conf["tidy_skip"]}
+    def tag_genre(p, fallback):
+        """When a layout is configured the path is not genre-first: use --genre, else the genre tag, else the path."""
+        if not tagmode or a.genre:
+            return fallback
+        audio = []
+        if os.path.isdir(p):
+            for r, dirs, files in os.walk(p):
+                audio += [os.path.join(r, f) for f in files if os.path.splitext(f)[1].lower() in AUDIO_EXT]
+        else:
+            audio = [p]
+        g = genre_from_tags([read_track(x) for x in sorted(audio)[:20]])
+        return g or ""   # no genre tag: leave the genre tag of the files as it is
     def genre_of(depth_parts, is_dir):
         if a.genre:
             return clean(a.genre)
@@ -983,10 +1174,10 @@ def tidy_collect(path, root, a, conf, jobs):
                 g = a.genre and clean(a.genre) or genre or clean(k)
                 c = classify(p)
                 if c == "release":
-                    if not (a.genre or genre):
+                    if not (a.genre or genre) and not tagmode:
                         out("  ! release outside any genre folder, skipped (use --genre): %s" % p)
                     else:
-                        jobs.append(dict(kind="release", src=p, genre=g))
+                        jobs.append(dict(kind="release", src=p, genre=tag_genre(p, g)))
                 elif c == "container":
                     if any(is_audio(os.path.join(p, x)) for x in os.listdir(p)) and " - " in k:
                         out("  ! folder looks like a release but holds several releases, skipped: %s" % p)
@@ -997,20 +1188,22 @@ def tidy_collect(path, root, a, conf, jobs):
             elif a.clean and (k.lower() in JUNK_NAMES or k.startswith("._")):
                 jobs.append(dict(kind="junk", src=p, genre=genre))
         if loose:
-            if not genre:
+            if not genre and not tagmode:
                 out("  ! loose tracks outside any genre folder, skipped (use --genre): %s" % d)
             else:
                 for j in group_loose(loose, genre, ac):
                     j["parent"] = d
+                    if tagmode and not a.genre:
+                        j["genre"] = genre_from_tags(j["tracks"]) or ""
                     jobs.append(j)
     if os.path.isdir(path):
         c = classify(path)
         if c == "release":
             g = genre_of(parts, False)
-            if not g:
+            if not g and not tagmode:
                 out("  ! cannot infer a genre for %s (not below a genre folder); use --genre" % path)
                 return True
-            jobs.append(dict(kind="release", src=path, genre=g))
+            jobs.append(dict(kind="release", src=path, genre=tag_genre(path, g or "")))
         elif c == "container":
             if any(is_audio(os.path.join(path, x)) for x in os.listdir(path)) and " - " in os.path.basename(path):
                 out("  ! folder looks like a release but holds several releases, skipped: %s" % path)
@@ -1020,15 +1213,145 @@ def tidy_collect(path, root, a, conf, jobs):
             out("  - no audio in %s" % path)
     elif is_audio(path):
         g = genre_of(parts, False)
-        if not g:
+        if not g and not tagmode:
             out("  ! cannot infer a genre for %s (not below a genre folder); use --genre" % path)
         else:
-            for j in group_loose([path], g, aclass):
+            for j in group_loose([path], g or "", aclass):
                 j["parent"] = os.path.dirname(path)
+                if tagmode and not a.genre:
+                    j["genre"] = genre_from_tags(j["tracks"]) or ""
                 jobs.append(j)
     else:
         out("  ! not found or not audio: %s" % path)
     return True
+
+# ---------------------------------------------------------------- arrange (move releases into a layout tree)
+def genre_from_tags(tracks):
+    g = mode(t.get("genre_tag") for t in tracks)
+    return clean(g) if g else ""
+
+def collect_releases(d, root, skip, found, loose, skipped_multi):
+    for k in sorted(os.listdir(d)):
+        p = os.path.join(d, k)
+        if os.path.isdir(p):
+            if k.startswith(".") or k.lower().endswith(".rtfd"):
+                continue
+            if k.casefold() in skip:
+                continue
+            c = classify(p)
+            if c == "release":
+                found.append(p)
+            elif c == "container":
+                if any(is_audio(os.path.join(p, x)) for x in os.listdir(p)) and " - " in k:
+                    skipped_multi.append(p)
+                else:
+                    collect_releases(p, root, skip, found, loose, skipped_multi)
+        elif is_audio(p):
+            loose.append(p)
+
+def arrange(paths, conf, a):
+    root = conf["_root"]
+    layout = FMT["layout"]
+    if not layout:
+        out("no layout configured: set \"layout\" in %s or use --layout TEMPLATE, e.g. --layout '{year}/{label}/{release}'" % CONF_PATH)
+        return 1
+    try:
+        check_template(layout, LAYOUT_FIELDS, "layout")
+    except ValueError as e:
+        out("! %s" % e); return 1
+    out("ep-tidy ARRANGE %s(%s)" % ("DRY RUN - nothing will be changed " if a.dry_run else "", datetime.datetime.now().strftime("%Y-%m-%d %H:%M")))
+    out("library root: %s  (from %s)" % (root, conf["_root_source"]))
+    out("layout: %s" % layout)
+    skip = {x.casefold() for x in conf["tidy_skip"]}
+    releases, loose, multi = [], [], []
+    for p in (paths or [root]):
+        p = os.path.abspath(os.path.expanduser(p))
+        rp, rr = os.path.realpath(p), os.path.realpath(root)
+        if not (rp == rr or rp.startswith(rr + os.sep)) and not a.force:
+            out("REFUSED: %s is outside the library root (%s). Use --force to override." % (p, root)); return 2
+        if os.path.isdir(p):
+            if classify(p) == "release":
+                releases.append(p)
+            else:
+                collect_releases(p, root, skip, releases, loose, multi)
+        else:
+            out("  ! not a folder: %s" % p)
+    for m in multi:
+        out("  ! folder looks like a release but holds several releases, skipped: %s" % m)
+    if loose:
+        out("  ! %d loose track(s) not in a release folder, left alone (run ep-tidy first): %s" % (len(loose), os.path.dirname(loose[0])))
+    ops, stats = [], Counter()
+    planned = set()      # targets already claimed in this run
+    moved_away = set()   # sources that will be moved
+    plans = []
+    for rd in releases:
+        folder_name = os.path.basename(rd)
+        audio = []
+        for r, dirs, files in os.walk(rd):
+            for f in files:
+                if os.path.splitext(f)[1].lower() in AUDIO_EXT:
+                    audio.append(os.path.join(r, f))
+        if not audio:
+            continue
+        tracks = sorted((read_track(x) for x in audio), key=lambda t: t["path"])
+        genre = clean(a.genre) if a.genre else genre_from_tags(tracks)
+        fav = path_favourite(rd, root) or bool(a.a_class)
+        set_ctx(genre, fav)
+        flags = []
+        name, info = plan_release(tracks, folder_name, flags)
+        release_name = name          # {release} = folder_format result
+        segs = layout_segments(layout, info, genre, fav, release_name)
+        target = os.path.join(root, *segs)
+        plans.append((rd, target, genre))
+    # decide
+    for rd, target, genre in plans:
+        if os.path.normpath(rd) == os.path.normpath(target):
+            stats["unchanged"] += 1
+            if a.verbose:
+                out("= %s" % os.path.relpath(rd, root))
+            continue
+        # already placed with a clash suffix?
+        tb, te = target, ""
+        if os.path.dirname(rd) == os.path.dirname(target) and re.fullmatch(re.escape(os.path.basename(target)) + r" \(\d+\)", os.path.basename(rd)):
+            stats["unchanged"] += 1
+            continue
+        final = target
+        n = 1
+        while (final in planned) or (os.path.lexists(final) and not same_entry(final, rd) and final not in moved_away):
+            n += 1
+            final = "%s (%d)" % (target, n)
+        planned.add(final)
+        moved_away.add(rd)
+        stats["moved"] += 1
+        out("")
+        out(os.path.relpath(rd, root))
+        out("  -> %s/" % os.path.relpath(final, root))
+        if a.dry_run:
+            continue
+        # create missing parents, logging them
+        need = []
+        d = os.path.dirname(final)
+        while d and not os.path.isdir(d) and d != root:
+            need.append(d); d = os.path.dirname(d)
+        for d in reversed(need):
+            os.mkdir(d)
+            ops.append(dict(op="mkdir", path=d))
+        os.rename(rd, final)
+        ops.append(dict(op="rename", old=rd, new=final))
+        # remove folders left empty (never the root), logging them so undo recreates them
+        parent = os.path.dirname(rd)
+        while parent != root and parent.startswith(root + os.sep) and os.path.isdir(parent):
+            if os.listdir(parent):
+                break
+            os.rmdir(parent)
+            ops.append(dict(op="rmdir", path=parent))
+            parent = os.path.dirname(parent)
+    undo_file = undo_write(ops) if (ops and not a.dry_run) else None
+    out("")
+    out("summary: %d moved, %d already in place, %d skipped" % (stats["moved"], stats["unchanged"], len(multi)))
+    if undo_file:
+        out("undo log: %s   (reverse with: ep-tidy --undo %s)" % (undo_file, undo_file))
+    return 0
 
 def tidy_undo(spec, dry):
     if spec == "last":
@@ -1045,6 +1368,8 @@ def tidy_undo(spec, dry):
         for op in reversed(data["ops"]):
             if op["op"] == "rename":
                 out("  %s -> %s" % (op["new"], op["old"])); n += 1
+            elif op["op"] == "rmdir":
+                out("  mkdir %s (recreate folder removed by arrange)" % op["path"])
             elif op["op"] == "mkdir":
                 out("  rmdir %s (if empty)" % op["path"])
         out("would reverse %d renames (conflicts, if any, are reported on the real undo). Tags are NOT reverted." % n)
@@ -1069,6 +1394,12 @@ def tidy_undo(spec, dry):
                 mf = MediaFile(op["path"]); mf.eptidy = None; mf.save()
             except Exception:
                 pass
+        elif op["op"] == "rmdir":
+            d = op["path"]
+            if not os.path.isdir(d):
+                out("  mkdir %s" % d)
+                if not dry:
+                    os.makedirs(d)
         elif op["op"] == "mkdir":
             d = op["path"]
             if os.path.isdir(d) and not os.listdir(d):
@@ -1093,14 +1424,27 @@ def main_tidy(argv):
     ap.add_argument("--force", action="store_true", help="allow paths outside library_root")
     ap.add_argument("--undo", metavar="FILE", help="reverse the renames of an undo log (FILE or 'last')")
     ap.add_argument("--verbose", "-v", action="store_true", help="also list releases that are already fine")
+    ap.add_argument("--arrange", action="store_true", help="move releases into the folder tree given by the layout template")
+    ap.add_argument("--layout", metavar="TEMPLATE", help="layout template for --arrange, e.g. '{year}/{label}/{release}'")
+    ap.add_argument("--folder-format", metavar="TEMPLATE", help="release folder name template")
+    ap.add_argument("--track-format", metavar="TEMPLATE", help="track file name template")
+    ap.add_argument("--no-lowercase", action="store_true", help="keep the original case of names")
     ap.add_argument("--root", metavar="DIR", help="your music folder (library root); overrides EP_TIDY_ROOT and the config")
     ap.add_argument("--show-config", action="store_true", help="print the effective configuration and where the root comes from")
     a = ap.parse_args(argv)
     conf = load_conf(a.root, "tidy")
+    try:
+        setup_formats(conf, a)
+        check_template(FMT["folder_format"] or DEFAULT_FOLDER_FORMAT, FOLDER_FIELDS, "folder_format")
+        check_template(FMT["track_format"] or DEFAULT_TRACK_FORMAT, TRACK_FIELDS, "track_format")
+    except ValueError as e:
+        print("ep-tidy: %s" % e); return 1
     if a.show_config:
         show_conf(conf); return 0
     if a.undo:
         return tidy_undo(a.undo, a.dry_run)
+    if a.arrange or a.layout:
+        return arrange(a.paths, conf, a)
     root = conf["_root"]
     out("ep-tidy %s(%s)" % ("DRY RUN - nothing will be changed " if a.dry_run else "", datetime.datetime.now().strftime("%Y-%m-%d %H:%M")))
     out("library root: %s  (from %s)" % (root, conf["_root_source"]))
@@ -1151,10 +1495,19 @@ def main():
     ap.add_argument("--a-class", action="store_true", help="file under the genre's _A (favourites) folder")
     ap.add_argument("--dry-run", "-n", action="store_true", help="only show what would happen")
     ap.add_argument("--no-beets", action="store_true", help="do not register in the beets database")
+    ap.add_argument("--folder-format", metavar="TEMPLATE", help="release folder name template")
+    ap.add_argument("--track-format", metavar="TEMPLATE", help="track file name template")
+    ap.add_argument("--no-lowercase", action="store_true", help="keep the original case of names")
     ap.add_argument("--root", metavar="DIR", help="your music folder (the library copies are filed into); overrides EP_TIDY_ROOT and the config")
     ap.add_argument("--show-config", action="store_true", help="print the effective configuration and where the root comes from")
     a = ap.parse_args()
     conf = load_conf(a.root, "import")
+    try:
+        setup_formats(conf, a)
+        check_template(FMT["folder_format"] or DEFAULT_FOLDER_FORMAT, FOLDER_FIELDS, "folder_format")
+        check_template(FMT["track_format"] or DEFAULT_TRACK_FORMAT, TRACK_FIELDS, "track_format")
+    except ValueError as e:
+        print("ep-import: %s" % e); return 1
     if a.no_beets:
         conf["register_in_beets"] = False
     if a.show_config:

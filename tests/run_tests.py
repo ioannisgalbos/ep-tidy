@@ -86,6 +86,97 @@ def test_root(check):
     check("--root: the chosen root is used", ("library root: %s  (from --root)" % lib) in p.stdout, p.stdout)
     shutil.rmtree(tmp, ignore_errors=True)
 
+
+# ---------------------------------------------------------------- templates, layout and --arrange
+def test_layout(check):
+    tmp = tempfile.mkdtemp(prefix="ep-tidy-layout-")
+    home = os.path.join(tmp, "home")
+    lib = os.path.join(tmp, "EPs")
+    env = dict(os.environ, HOME=home, EP_PYTHON=PY)
+    env.pop("EP_CONFIG", None); env.pop("EP_TIDY_ROOT", None)
+    cfg = os.path.join(home, ".config", "ep-import", "config.json")
+    def run(*args, cwd=lib, prog=TIDY):
+        p = subprocess.run([PY, prog] + list(args), cwd=cwd, env=env, capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+    def setcfg(**kw):
+        c = json.load(open(cfg)); c.update(kw); json.dump(c, open(cfg, "w"))
+    def fresh():
+        subprocess.run([PY, os.path.join(HERE, "gen_tree.py"), tmp], check=True, env=env)
+    def dirs():
+        return sorted(os.path.relpath(os.path.join(r, d), lib) for r, ds, fs in os.walk(lib) for d in ds)
+
+    # default behaviour unchanged: explicit default templates give the same result as no templates
+    fresh(); run()
+    default_tree = listing(lib)
+    fresh(); run("--folder-format", "{artist} - {title} [{label} {catno}] {year}", "--track-format", "{prefix} - {artist} - {title}")
+    check("explicit default templates give the default result", listing(lib) == default_tree)
+
+    # custom folder_format / track_format
+    fresh()
+    rc, o = run("--folder-format", "{year} - {artist} - {title} [{label} {catno}]", "--dry-run", "JAZZ")
+    check("custom folder_format is used", "JAZZ/2019 - the velvet owls - midnight harbour [moonfield mf012]" in o, o)
+    run("--folder-format", "{year} - {artist} - {title} [{label} {catno}]", "JAZZ")
+    check("custom folder_format applied on disk", os.path.isdir(os.path.join(lib, "JAZZ", "2019 - the velvet owls - midnight harbour [moonfield mf012]")))
+    rc, o = run("--folder-format", "{year} - {artist} - {title} [{label} {catno}]", "JAZZ")
+    check("custom folder_format is idempotent", "0 changed" in o, o[-300:])
+    fresh()
+    run("--track-format", "{prefix} {artist} - {title}", "JAZZ/Copper Lanterns - Hollow Pines [Fernwood 004] 2008")
+    check("custom track_format is used", os.path.exists(os.path.join(lib, "JAZZ", "copper lanterns - hollow pines [fernwood 004] 2008", "01 copper lanterns - hollow pines.mp3")),
+          str(listing(lib)))
+    rc, o = run("--track-format", "{prefix} {artist} - {title}", "JAZZ/copper lanterns - hollow pines [fernwood 004] 2008")
+    check("custom track_format is idempotent", "0 changed" in o, o[-300:])
+    fresh()
+    run("--no-lowercase", "JAZZ")
+    check("--no-lowercase keeps original case", os.path.isdir(os.path.join(lib, "JAZZ", "The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019")), str(dirs()))
+    rc, o = run("--folder-format", "{bogus}", "--dry-run")
+    check("unknown placeholder is rejected", rc == 1 and "unknown placeholder" in o, o)
+
+    # arrange
+    fresh(); run()
+    tidied = listing(lib)
+    rc, o = run("--arrange", "--dry-run")
+    check("--arrange without a layout fails clearly", rc == 1 and "no layout" in o, o)
+    rc, o = run("--arrange", "--layout", "{year}/{label}/{release}", "--dry-run")
+    check("arrange dry run shows moves", "-> 2019/moonfield/the velvet owls - midnight harbour [moonfield mf012] 2019/" in o, o)
+    check("arrange dry run changes nothing", listing(lib) == tidied)
+    rc, o = run("--arrange", "--layout", "{year}/{label}/{release}")
+    after = listing(lib)
+    check("arrange moves releases into year/label/release",
+          "2019/moonfield/the velvet owls - midnight harbour [moonfield mf012] 2019/a1 - the velvet owls feat. june ray - lantern.mp3" in after, str(after))
+    check("arrange: missing year/label go to placeholders",
+          "unknown year/unknown label/june harrow - dreamer/01 - june harrow - dreamer.mp3" in after, str(after))
+    check("arrange: clash gets (2)", "2019/moonfield/the velvet owls - midnight harbour [moonfield mf012] 2019 (2)/cover.jpg" in after, str(after))
+    check("arrange respects tidy_skip", "MY MUSIC/Project - Demo/01 demo.mp3" in after and "_INBOX/Jazz/Whatever - X/01 x.mp3" in after)
+    check("arrange removes folders left empty", not os.path.exists(os.path.join(lib, "JAZZ")) and not os.path.exists(os.path.join(lib, "CLASSICAL")))
+    check("arrange keeps audio", sum(1 for f in tidied if f.lower().endswith((".mp3", ".flac"))) == sum(1 for f in after if f.lower().endswith((".mp3", ".flac"))))
+    rc, o = run("--arrange", "--layout", "{year}/{label}/{release}")
+    check("arrange is idempotent", "0 moved" in o and listing(lib) == after, o[-300:])
+    rc, o = run("--dry-run")
+    check("plain ep-tidy after arrange leaves arranged releases in place", "0 changed" in o and listing(lib) == after, o[-300:])
+    rc, o = run("--undo", "last")
+    check("undo of arrange restores the tree", listing(lib) == tidied, str(sorted(set(listing(lib)) ^ set(tidied)))[:300])
+    check("undo of arrange removes the layout folders", not os.path.exists(os.path.join(lib, "2019")) and os.path.isdir(os.path.join(lib, "JAZZ")))
+
+    # other layouts
+    fresh(); run()
+    rc, o = run("--arrange", "--layout", "{artist}/{year} - {title}", "--dry-run")
+    check("layout {artist}/{year} - {title}", "-> the velvet owls/2019 - midnight harbour/" in o, o)
+    rc, o = run("--arrange", "--layout", "{genre}/{artist}/{release}", "--dry-run")
+    check("layout {genre}/{artist}/{release} uses genre tags or unknown", "unknown genre" in o or "/the velvet owls/" in o, o)
+    rc, o = run("--arrange", "--layout", "{year}/{release}", "--genre", "jazz", "--dry-run")
+    check("layout without label works", "-> 2019/the velvet owls - midnight harbour [moonfield mf012] 2019/" in o, o)
+    rc, o = run("--arrange", "--layout", "{year}/{label}", "--dry-run")
+    check("layout without {release}: last segment names the release", rc == 0, o)
+    # custom placeholder text
+    setcfg(unknown_year="no year", unknown_label="no label")
+    rc, o = run("--arrange", "--layout", "{year}/{label}/{release}", "--dry-run")
+    check("placeholder text is configurable", "no year/no label/june harrow - dreamer/" in o, o)
+    # layout from config
+    setcfg(layout="{year}/{label}/{release}")
+    rc, o = run("--arrange", "--dry-run")
+    check("layout from config is used", "layout: {year}/{label}/{release}" in o, o)
+    shutil.rmtree(tmp, ignore_errors=True)
+
 def main():
     if not shutil.which("ffmpeg"):
         sys.exit("tests need ffmpeg to generate the silent test files")
@@ -201,6 +292,7 @@ def main():
     check("ep-tidy leaves ep-import output unchanged", "0 changed" in o, o[-300:])
 
     test_root(check)
+    test_layout(check)
     shutil.rmtree(tmp, ignore_errors=True)
     print("\n%d passed, %d failed" % (sum(results), len(results) - sum(results)))
     return 0 if all(results) else 1

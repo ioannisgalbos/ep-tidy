@@ -1,12 +1,23 @@
 {
   "library_root": "~/Music",
-  "tidy_skip": ["MY MUSIC", "MIXES & LIVESETS", "_INBOX", "_processed"],
-
+  "tidy_skip": [
+    "MY MUSIC",
+    "MIXES & LIVESETS",
+    "_INBOX",
+    "_processed"
+  ],
   "inbox": "~/Music/_INBOX",
   "library": "~/Music",
   "beets_config": "~/.config/beets/config.yaml",
   "beet": "beet",
   "register_in_beets": true,
-
-  "python": ""
+  "python": "",
+  "folder_format": "",
+  "track_format": "",
+  "lowercase": true,
+  "layout": "",
+  "genre_from_tags": false,
+  "unknown_year": "unknown year",
+  "unknown_label": "unknown label",
+  "unknown_other": "unknown"
 }

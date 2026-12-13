@@ -211,6 +211,11 @@ PATH      library root, genre folder, _A folder, sub-bucket folder, one release 
 --undo FILE     reverse the renames of an undo log; FILE can be "last"
 --verbose, -v   also list releases that are already fine
 --root DIR      your music folder (overrides EP_TIDY_ROOT and the config)
+--arrange       move releases into the folder tree given by the layout (see "Your own format and layout")
+--layout T      layout template for --arrange, e.g. '{year}/{label}/{release}'
+--folder-format T  release folder name template
+--track-format T   track file name template
+--no-lowercase  keep the original case of names
 --show-config   print the effective configuration and where the root comes from
 ```
 
@@ -237,6 +242,106 @@ PATH      library root, genre folder, _A folder, sub-bucket folder, one release 
 - A release is a folder that directly contains audio files (or only disc sub-folders such as `cd1`).
 - A folder that is named like a release but contains several releases is skipped with a warning.
 - `ep-tidy` refuses to run outside `library_root` unless you add `--force`.
+
+## Your own format and layout
+
+The defaults give the store-style format described above. You can change the release folder names,
+the track file names and the folder tree with templates in `~/.config/ep-import/config.json`, or for a
+single run with command-line options. All names below are fictional.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `folder_format` | `{artist} - {title} [{label} {catno}] {year}` | Name of a release folder. |
+| `track_format` | `{prefix} - {artist} - {title}` | Name of a track file (without extension). `{prefix}` is the vinyl side, `NN` or `disc-NN`, as in the default rules. |
+| `lowercase` | `true` | `false` keeps the original case of names (same as `--no-lowercase`). |
+| `layout` | `` (off) | Folder tree used by `ep-tidy --arrange`, e.g. `{year}/{label}/{release}`. |
+| `unknown_year`, `unknown_label`, `unknown_other` | `unknown year`, `unknown label`, `unknown` | Text used in a layout when a value is missing, so no folder level is ever empty. |
+
+Command-line overrides: `--folder-format TEMPLATE`, `--track-format TEMPLATE`, `--no-lowercase` (also for
+`ep-import`), and `--layout TEMPLATE` for `ep-tidy --arrange`.
+
+**Placeholders:** `{artist}`, `{albumartist}`, `{title}`, `{label}`, `{catno}`, `{year}`, `{genre}`,
+`{side}`, `{nn}`, `{disc}`, `{initial}` (first letter of the artist), `{favourite}` (`_A` for releases in a
+favourites folder, empty otherwise). Track templates can also use `{prefix}`, `{trackartist}` and
+`{tracktitle}`; layouts can use `{release}`, which is the result of `folder_format`. An unknown
+placeholder is reported as an error.
+
+In `folder_format` and `track_format`, a `[...]` or `(...)` group is dropped when all placeholders inside
+it are empty, and a missing year is left out, just like the defaults. Characters that are not allowed in
+file names (`/`, `:`) are replaced by `-`.
+
+### Arranging into a folder tree
+
+By default `ep-tidy` only renames releases where they are. `ep-tidy --arrange` instead **moves** releases
+under your music folder into the tree described by `layout`:
+
+```sh
+ep-tidy --arrange --dry-run                          # preview, using "layout" from the config
+ep-tidy --arrange                                    # do it
+ep-tidy --arrange --layout '{year}/{label}/{release}' --dry-run
+ep-tidy --undo last                                  # move everything back
+```
+
+- It has a dry run, writes an undo log, adds ` (2)` on name clashes, leaves releases that are already in
+  place untouched (running it twice changes nothing the second time), and respects `tidy_skip`.
+- Folders left empty after a move are removed, and undo recreates them. Undo moves every release back to
+  where it was.
+- Loose tracks that are not in a release folder are left alone; run plain `ep-tidy` first.
+- The release folder itself is named with `folder_format`, so run plain `ep-tidy` before or after
+  arranging if the releases are not tidied yet.
+- If your layout is not genre-first, the first folder of a path is no longer the genre. When `layout` is
+  set in the config, plain `ep-tidy` therefore takes the genre from `--genre`, or else from the genre tag
+  of the files, and leaves the genre tag unchanged if neither exists.
+- Favourites: a `_A` folder in the old path is only kept if your layout uses `{favourite}`.
+
+### Examples
+
+**1. Year / label / release** (`"layout": "{year}/{label}/{release}"`)
+
+```
+before:                                  after:
+JAZZ/                                    2019/
+  the velvet owls - midnight harbour       moonfield/
+    [moonfield mf012] 2019/                  the velvet owls - midnight harbour [moonfield mf012] 2019/
+ROCK/                                    2008/
+  copper lanterns - hollow pines           fernwood 004/
+    [fernwood 004] 2008/                     copper lanterns - hollow pines [fernwood 004] 2008/
+FOLK/                                    unknown year/
+  june harrow - dreamer/                   unknown label/
+                                             june harrow - dreamer/
+```
+
+**2. Artist / year - title** (`"layout": "{artist}/{year} - {title}"`)
+
+```
+before:                                  after:
+JAZZ/                                    the velvet owls/
+  the velvet owls - midnight harbour       2019 - midnight harbour/
+    [moonfield mf012] 2019/              copper lanterns/
+ROCK/                                      2008 - hollow pines/
+  copper lanterns - hollow pines
+    [fernwood 004] 2008/
+```
+
+**3. Genre / artist / release** (`"layout": "{genre}/{artist}/{release}"`)
+
+```
+before:                                  after:
+JAZZ/                                    jazz/
+  the velvet owls - midnight harbour       the velvet owls/
+    [moonfield mf012] 2019/                  the velvet owls - midnight harbour [moonfield mf012] 2019/
+CLASSICAL/                               classical/
+  _A/                                      hazel quartet/
+    hazel quartet - winter rooms             hazel quartet - winter rooms [cedar 12] 2009/
+      [cedar 12] 2009/
+```
+
+**4. A different release folder name** (`"folder_format": "{year} - {artist} - {title} [{label} {catno}]"`)
+
+```
+before:  JAZZ/The Velvet Owls - Midnight Harbour [Moonfield 12] VINYL 2019/
+after:   JAZZ/2019 - the velvet owls - midnight harbour [moonfield mf012]/
+```
 
 ## Idempotency and the EPTIDY marker
 
@@ -322,6 +427,12 @@ cp config.example.json ~/.config/ep-import/config.json
 | `beets_config` | `~/.config/beets/config.yaml` | ep-import | Passed to `beet -c` if the file exists. |
 | `beet` | `beet` | ep-import | beets command or path. |
 | `register_in_beets` | `true` | ep-import | Register copied releases in beets when `beet` is available. |
+| `folder_format` | `""` (the default format) | both | Release folder name template. |
+| `track_format` | `""` (the default format) | both | Track file name template. |
+| `lowercase` | `true` | both | `false` keeps the original case of names. |
+| `layout` | `""` (off) | ep-tidy | Folder tree for `ep-tidy --arrange`. |
+| `unknown_year`, `unknown_label`, `unknown_other` | `unknown year`, `unknown label`, `unknown` | ep-tidy | Placeholder text for missing values in a layout. |
+| `genre_from_tags` | `false` | ep-tidy | Take the genre from the genre tag instead of the path (automatic when `layout` is set). |
 | `python` | `""` | both | Python interpreter to use if the default one lacks mutagen/mediafile. |
 
 Logs of real runs are appended to `~/.config/ep-import/ep-import.log`.

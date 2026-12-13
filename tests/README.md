@@ -2,7 +2,8 @@
 
 The tests build a throw-away music library with tiny silent mp3/flac files (made with
 ffmpeg) in a temporary folder and a temporary HOME, so your real library and config are
-never touched.
+never touched. All artists, labels and titles in the fake library are fictional, and its genre
+folders are mixed (JAZZ, CLASSICAL, ROCK).
 
 Requirements: Python 3 with mutagen and mediafile, plus ffmpeg.
 

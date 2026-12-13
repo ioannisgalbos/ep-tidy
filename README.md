@@ -1,9 +1,19 @@
 # ep-tidy
 
-Rename an electronic music collection into one lowercase **store format**, in place, idempotent, with undo.
+Keep your music collection tidy, whatever you listen to: jazz, rock, hip-hop, classical, folk,
+electronic, or a bit of everything.
 
-`ep-tidy` walks a folder of releases (or a single release) and renames release folders, track files,
-covers and extra files to a consistent lowercase scheme, then writes matching tags. Releases stay in the
+Over the years a collection fills up with folders named in a dozen different styles: vinyl rips with
+side letters, Bandcamp downloads, CD rips, promo files with underscores and catalogue numbers in odd
+places. `ep-tidy` brings them all into one consistent, lowercase **store-style** format, like the
+listings of a record shop: `artist - title [label catno] year`. Releases of any genre are easy to scan,
+sort and find, duplicates stand out, and the label and catalogue number in brackets are kept for
+collectors who care about pressings and editions. Because the names and tags are consistent, library
+players such as Jellyfin, Plex and Navidrome show your music the way you organised it.
+
+`ep-tidy` works **in place**, is safe to run again (idempotent) and writes an undo log. It walks a
+folder of releases (or a single release) and renames release folders, track files, covers and extra
+files to that scheme, then writes matching tags. Releases stay in the
 folder they are in: nothing is moved between genre or bucket folders. `ep-import` is the companion
 **copy** mode: it copies new releases from an inbox (or any folder) into the library and can register
 them in [beets](https://beets.io/).
@@ -13,39 +23,63 @@ selects the mode.
 
 ## Before / after
 
+All names below are fictional.
+
 ```
-before: HOUSE/ARK - Arkpocalypse Now [Perlon 79] VINYL 2010/
-          A1 ark - puince (feat lippie).mp3
-          B1 ark - arkpocalypse now.mp3
-          ark - arkpocalypse now [perlon 79] vinyl 2010.jpg
-          ark - arkpocalypse now [perlon 79] vinyl 2010 back.jpg
+before: JAZZ/The Velvet Owls - Midnight Harbour [Moonfield 12] VINYL 2019/
+          A1 the velvet owls - lantern (feat june ray).flac
+          B1 the velvet owls - midnight harbour.flac
+          the velvet owls - midnight harbour [moonfield 12] vinyl 2019.jpg
+          the velvet owls - midnight harbour [moonfield 12] vinyl 2019 back.jpg
           info.txt
 
-after:  HOUSE/ark - arkpocalypse now [perlon perl79cd] 2010/
-          a1 - ark feat. lippie - puince.mp3
-          b1 - ark - arkpocalypse now.mp3
+after:  JAZZ/the velvet owls - midnight harbour [moonfield mf012] 2019/
+          a1 - the velvet owls feat. june ray - lantern.flac
+          b1 - the velvet owls - midnight harbour.flac
           cover.jpg
-          ark - arkpocalypse now [perlon perl79cd] 2010 back.jpg
-          ark - arkpocalypse now [perlon perl79cd] 2010 info.txt
+          the velvet owls - midnight harbour [moonfield mf012] 2019 back.jpg
+          the velvet owls - midnight harbour [moonfield mf012] 2019 info.txt
 ```
 
-The label and catalogue number come from the tags (`Perlon` / `PERL79CD`), "vinyl" is dropped, and
+The label and catalogue number come from the tags (`Moonfield` / `MF012`), "vinyl" is dropped, and
 the featured artist moves from the title into the artist.
+
+More examples, one per genre folder:
+
+```
+ROCK/Copper Lanterns - Hollow Pines [Fernwood 004] 2008/
+  01 - copper lanterns - hollow pines.mp3          # numbered tracks when there are no vinyl sides
+  02 - copper lanterns - quiet roads.mp3
+  cover.jpg
+
+HIP-HOP/marigold lane feat. sable wren - alameda [tideglass tg04] 2008/
+  a1 - marigold lane feat. sable wren - alameda.flac
+  b1 - marigold lane feat. sable wren - alameda (dub).flac
+  marigold lane feat. sable wren - alameda [tideglass tg04] 2008 cover back.jpg
+
+CLASSICAL/va - winter sessions 9 [northgate cd 100] 2008/     # a compilation (va), two discs
+  cd1/1-01 - some ensemble - opening.flac
+  cd1/cover.jpg
+  cd2/2-01 - another ensemble - finale.flac
+
+FOLK/june harrow - dreamer/                                   # a loose track got its own folder
+  01 - june harrow - dreamer.mp3
+```
 
 ## Naming format
 
 Everything is lowercase, single-spaced, and Unicode-normalised (NFC). Only `/` and `:` are replaced
-(by `-`); apostrophes and question marks are kept (`geht's noch?`).
+(by `-`); apostrophes and question marks are kept (`where's the moon?`).
 
 | Level | Format |
 |---|---|
 | Release folder | `artist - title [label catno] year` |
 | Compilation | `va - title [label catno] year` |
-| Track, vinyl side | `a3 - artist feat. x - title.ext` (sides `a1`, `b2`, `aa` ...) |
+| Track, vinyl side | `a2 - artist feat. x - title.ext` (sides `a1`, `b2`, `aa` ...), e.g. `a2 - the velvet owls feat. june ray - lantern.flac` |
 | Track, no side | `NN - artist - title.ext`, e.g. `01 - ...` |
 | Track, multi-disc | `1-06 - artist - title.ext`; disc folders become `cd1`, `cd2` |
 | Main cover | `cover.jpg` (the best front image in the folder) |
-| Other extras (scans, pdf, nfo, txt) | `<release folder name>[ suffix].ext`, e.g. `... 2010 back.jpg`, `... 2010 side a.jpg`, `... 2010.nfo` |
+| Other extras (scans, pdf, nfo, txt) | `<release folder name>[ suffix].ext`, e.g. `... 2019 back.jpg`, `... 2019 side a.jpg`, `... 2019.nfo` |
 
 Rules:
 
@@ -59,15 +93,15 @@ Rules:
 - **Wrong tags:** if the tagged artist or album clearly disagrees with the old folder name, the folder
   name wins and a `note:` line says so. On track level, a file-name artist wins over a completely
   different tag artist.
-- **Titles:** the tag title is used unless it is scene junk or the file name has the same words with
+- **Titles:** the tag title is used unless it is download junk or the file name has the same words with
   better punctuation. A trailing `[ep]` becomes `ep`.
 - **Loose tracks** (audio files sitting directly in a folder, without their own release folder) get
   their own release folder next to them, built from their tags: `artist - album-or-title [label catno] year`.
   Several loose tracks share a folder only if their tags say they belong to the same release.
 
 ```
-before: TECHNO/some artist - some track (remix).mp3
-after:  TECHNO/some artist - some track (remix)/01 - some artist - some track (remix).mp3
+before: FOLK/june harrow - dreamer (live).mp3
+after:  FOLK/june harrow - dreamer (live)/01 - june harrow - dreamer (live).mp3
 ```
 
 ## Requirements
@@ -120,12 +154,12 @@ ln -sf ~/bin/ep-import ~/bin/ep-tidy
 Put a release anywhere under your library, then:
 
 ```sh
-cd ~/Music/EPs/house          # the folder with the new release (or the release folder itself)
+cd ~/Music/jazz               # the folder with the new release (or the release folder itself)
 ep-tidy --dry-run             # 1. preview: prints every rename, changes nothing
 ep-tidy                       # 2. do it
 ```
 
-You can also pass paths instead of changing directory: `ep-tidy --dry-run ~/Music/EPs/techno`.
+You can also pass paths instead of changing directory: `ep-tidy --dry-run ~/Music/rock`.
 
 Always read the dry-run output first, and keep a backup of your library before tidying a lot of it.
 
@@ -134,11 +168,11 @@ Always read the dry-run output first, and keep a backup of your library before t
 ```
 ep-tidy [--dry-run] [PATH...]
 
-PATH      EPs root, genre folder, _A folder, sub-bucket folder, one release folder,
+PATH      library root, genre folder, _A folder, sub-bucket folder, one release folder,
           or one loose track. Default: the current folder.
 --dry-run, -n   print the plan, change nothing
 --genre G       override the genre inferred from the path
---a-class       override: treat as A-class (normally on when any folder in the path is _A)
+--a-class       override: treat as favourites (normally on when any folder in the path is _A)
 --clean         also move junk files (.DS_Store, Thumbs.db, desktop.ini, .directory)
                 to the undo stash; off by default
 --force         allow paths outside library_root (then --genre is needed if it cannot be inferred)
@@ -150,18 +184,22 @@ PATH      EPs root, genre folder, _A folder, sub-bucket folder, one release fold
 ## Folder layout assumptions
 
 ```
-~/Music/EPs/                     library_root
-  HOUSE/
-    _A/                          A-class releases of this genre
-      some artist - some ep [label 001] 2009/
-    some artist - another ep [label 002] 2010/
-  TECHNO/
-  MINIMAL/
+~/Music/                         library_root
+  JAZZ/
+    _A/                          your favourites of this genre
+      the velvet owls - midnight harbour [moonfield mf012] 2019/
+    copper lanterns - hollow pines [fernwood 004] 2008/
+  ROCK/
+  HIP-HOP/
+  CLASSICAL/
+  FOLK/
+  ELECTRONIC/
 ```
 
 - The **genre** is the first folder below `library_root`, lowercased. It is written into each file's
   genre tag. Genre folder names are kept as they are.
-- `_A` anywhere in the path means **A-class** (a flag for favourite releases). Other sub-folders are
+- `_A` anywhere in the path marks **your favourites** (for example the records you play most). It is
+  optional; if you don't use it, ignore it. Other sub-folders are
   treated as ordinary buckets and are kept.
 - A release is a folder that directly contains audio files (or only disc sub-folders such as `cd1`).
 - A folder that is named like a release but contains several releases is skipped with a warning.
@@ -172,7 +210,7 @@ PATH      EPs root, genre folder, _A folder, sub-bucket folder, one release fold
 Running `ep-tidy` twice changes nothing the second time. Every file it names gets an invisible tag
 `EPTIDY=1` ("already done"). A folder counts as done when its name is in the format and its tracks
 carry that tag, or when its name equals what the tags would produce. So a folder such as
-`ark - arkpocalypse now [perlon perl79cd] 2010` is never re-derived or flipped around. Old-style
+`the velvet owls - midnight harbour [moonfield mf012] 2019` is never re-derived or flipped around. Old-style
 folders (uppercase, "vinyl", wrong label) are tidied.
 
 ## Undo
@@ -210,7 +248,7 @@ you give it. Use it when the source should stay untouched.
 
 ```
 ep-import [--dry-run]                                  process everything in the inbox
-ep-import --genre "house" [--a-class] [--dry-run] PATH...
+ep-import --genre "jazz" [--a-class] [--dry-run] PATH...
 ep-import --no-beets ...                               skip beets registration
 ep-import --show-config
 ```
@@ -218,8 +256,8 @@ ep-import --show-config
 Inbox layout:
 
 ```
-<inbox>/house/artist - some ep/            normal
-<inbox>/house/_A/artist - some ep/         A-class
+<inbox>/jazz/artist - some album/            normal
+<inbox>/jazz/_A/artist - some album/         favourites
 ```
 
 After a real inbox run the originals are moved to `<inbox>/_processed/<date-time>/`, never deleted.
@@ -243,7 +281,7 @@ cp config.example.json ~/.config/ep-import/config.json
 
 | Key | Default | Used by | Meaning |
 |---|---|---|---|
-| `library_root` | `~/Music/EPs` | ep-tidy | Top of the library. Change it if your collection lives elsewhere, e.g. `~/Music` or an external drive. |
+| `library_root` | `~/Music/EPs` | ep-tidy | Top of the library, the folder that holds your genre folders. Change it if your collection lives elsewhere, e.g. `~/Music` or an external drive. |
 | `tidy_skip` | `MY MUSIC`, `MIXES & LIVESETS`, `_INBOX`, `_processed` | ep-tidy | Folder names skipped when tidying a larger folder. |
 | `inbox` | `~/Music/EPs/_INBOX` | ep-import | Inbox folder. |
 | `library` | `~/Music/EPs` | ep-import | Where copies are filed. |

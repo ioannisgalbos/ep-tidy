@@ -71,27 +71,27 @@ def main():
     check("real run exits 0", rc == 0, o)
     check("real run changed the tree", after != before)
     expect = [
-        "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/a1 - ark feat. lippie - puince.mp3",
-        "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/b1 - ark - arkpocalypse now.mp3",
-        "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/cover.jpg",
-        "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/ark - arkpocalypse now [perlon perl79cd] 2010 back.jpg",
-        "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/ark - arkpocalypse now [perlon perl79cd] 2010 info.txt",
-        "TECHNO/prompt feat. onuba - albaic\u00edn [7noise04] 2008/a1 - prompt feat. onuba - albaicin.flac",
-        "TECHNO/robag wruhme - wuppdeckmischmampflux [pampa 004] 2008/02 - robag wruhme - kleine kaiser.mp3",
-        "TECHNO/roman fl\u00fcgel - geht's noch? [playhouse play 100] 2010/01 - roman fl\u00fcgel - gehts noch ?.mp3",
-        "TECHNO/va - total 9 [kompakt cd 100] 2008/cd2/2-02 - artist2 - tune 2.mp3",
-        "TECHNO/alex smoke - dreamer/01 - alex smoke - dreamer.mp3",
-        "TECHNO/mystery track/01 - mystery track.flac",
-        "DEEP HOUSE/_A/lawrence - lowlights [dial 12] 2009/01 - lawrence - friday's child.mp3",
-        "DEEP HOUSE/A/somebody - else [x 1] 2001/01 - somebody - else.mp3",
-        "HOUSE/foo - bar [lab 1] 2001/01 - foo - bar.mp3",
-        "HOUSE/foo - bar [lab 1] 2001/cover.jpg",
-        "HOUSE/dup - one [lab l 2] 2000/01 - dup - one.mp3",
-        "HOUSE/dup - one [lab l 2] 2000 (2)/01 - dup - one.mp3",
-        "HOUSE/ark - arkpocalypse now [perlon perl79cd] 2010/a1 - ark feat. lippie - puince.mp3",
-        "HOUSE/Various - Pack - Part 1/Sub One/01 - b.mp3",
+        "JAZZ/the velvet owls - midnight harbour [moonfield mf012] 2019/a1 - the velvet owls feat. june ray - lantern.mp3",
+        "JAZZ/the velvet owls - midnight harbour [moonfield mf012] 2019/b1 - the velvet owls - midnight harbour.mp3",
+        "JAZZ/the velvet owls - midnight harbour [moonfield mf012] 2019/cover.jpg",
+        "JAZZ/the velvet owls - midnight harbour [moonfield mf012] 2019/the velvet owls - midnight harbour [moonfield mf012] 2019 back.jpg",
+        "JAZZ/the velvet owls - midnight harbour [moonfield mf012] 2019/the velvet owls - midnight harbour [moonfield mf012] 2019 info.txt",
+        "JAZZ/marigold lane feat. sable wren - alameda [tideglass tg04] 2008/a1 - marigold lane feat. sable wren - alameda.flac",
+        "JAZZ/copper lanterns - hollow pines [fernwood 004] 2008/02 - copper lanterns - quiet roads.mp3",
+        "JAZZ/the paper kites - where's the moon? [lanternglass lg 100] 2010/01 - the paper kites - wheres the moon ?.mp3",
+        "JAZZ/va - winter sessions 9 [northgate cd 100] 2008/cd2/2-02 - artist2 - tune 2.mp3",
+        "JAZZ/june harrow - dreamer/01 - june harrow - dreamer.mp3",
+        "JAZZ/mystery track/01 - mystery track.flac",
+        "CLASSICAL/_A/hazel quartet - winter rooms [cedar 12] 2009/01 - hazel quartet - friday letters.mp3",
+        "CLASSICAL/A/somebody - else [x 1] 2001/01 - somebody - else.mp3",
+        "ROCK/foo - bar [lab 1] 2001/01 - foo - bar.mp3",
+        "ROCK/foo - bar [lab 1] 2001/cover.jpg",
+        "ROCK/dup - one [lab l 2] 2000/01 - dup - one.mp3",
+        "ROCK/dup - one [lab l 2] 2000 (2)/01 - dup - one.mp3",
+        "ROCK/the velvet owls - midnight harbour [moonfield mf012] 2019/a1 - the velvet owls feat. june ray - lantern.mp3",
+        "ROCK/Various - Pack - Part 1/Sub One/01 - b.mp3",
         "MY MUSIC/Project - Demo/01 demo.mp3",
-        "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/.DS_Store",
+        "JAZZ/the velvet owls - midnight harbour [moonfield mf012] 2019/.DS_Store",
     ]
     missing = [e for e in expect if e not in after]
     check("expected names after the real run", not missing, "missing: %r" % missing)
@@ -110,12 +110,12 @@ def main():
     # marker tag present
     code = ("import sys, mutagen; t = mutagen.File(sys.argv[1]).tags; "
             "print(t.get('TCON'), t.get('TXXX:EPTIDY'))")
-    p = subprocess.run([PY, "-c", code, os.path.join(lib, "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/a1 - ark feat. lippie - puince.mp3")],
+    p = subprocess.run([PY, "-c", code, os.path.join(lib, "JAZZ/the velvet owls - midnight harbour [moonfield mf012] 2019/a1 - the velvet owls feat. june ray - lantern.mp3")],
                        capture_output=True, text=True, env=env)
-    check("tags written (genre) and EPTIDY marker set", p.stdout.strip() == "techno 1", p.stdout + p.stderr)
+    check("tags written (genre) and EPTIDY marker set", p.stdout.strip() == "jazz 1", p.stdout + p.stderr)
 
     # --clean
-    rel = os.path.join(lib, "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010")
+    rel = os.path.join(lib, "JAZZ/the velvet owls - midnight harbour [moonfield mf012] 2019")
     rc, o = run("--clean", cwd=rel)
     check("--clean moves junk to the undo stash", not os.path.exists(os.path.join(rel, ".DS_Store")), o)
     rc, o = run("--undo", "last")
@@ -132,22 +132,22 @@ def main():
     # refusal outside library_root
     rc, o = run("--dry-run", os.path.join(tmp, "outside"))
     check("refuses paths outside library_root", rc == 2 and "REFUSED" in o, o)
-    rc, o = run("--force", "--genre", "house", "--dry-run", os.path.join(tmp, "outside"))
+    rc, o = run("--force", "--genre", "rock", "--dry-run", os.path.join(tmp, "outside"))
     check("--force allows them", rc == 0 and "someone - else" in o, o)
 
     # ep-import copy mode and inbox mode
     listing_before_import = listing(lib)
-    src = os.path.join(tmp, "EPs", "TECHNO")
-    rc, o = run("--no-beets", "--genre", "techno", src, prog=SCRIPT)
-    out_lib = os.path.join(tmp, "lib", "techno")
+    src = os.path.join(tmp, "EPs", "JAZZ")
+    rc, o = run("--no-beets", "--genre", "jazz", src, prog=SCRIPT)
+    out_lib = os.path.join(tmp, "lib", "jazz")
     check("ep-import copy mode works", rc == 0 and os.path.isdir(out_lib) and len(os.listdir(out_lib)) == 7, o[-400:])
     check("ep-import leaves its source alone", listing(lib) == listing_before_import)
-    inbox = os.path.join(tmp, "inbox", "deep house", "_A")
+    inbox = os.path.join(tmp, "inbox", "classical", "_A")
     os.makedirs(inbox)
-    lawrence_src = os.path.join(lib, "DEEP HOUSE", "_A", "Lawrence - Lowlights [Dial 12] 2009")
-    shutil.copytree(lawrence_src, os.path.join(inbox, os.path.basename(lawrence_src)))
+    hazel_src = os.path.join(lib, "CLASSICAL", "_A", "Hazel Quartet - Winter Rooms [Cedar 12] 2009")
+    shutil.copytree(hazel_src, os.path.join(inbox, os.path.basename(hazel_src)))
     rc, o = run("--no-beets", prog=SCRIPT)
-    check("ep-import inbox mode works", rc == 0 and os.path.isdir(os.path.join(tmp, "lib", "deep house", "_A", "lawrence - lowlights [dial 12] 2009")), o[-400:])
+    check("ep-import inbox mode works", rc == 0 and os.path.isdir(os.path.join(tmp, "lib", "classical", "_A", "hazel quartet - winter rooms [cedar 12] 2009")), o[-400:])
 
     # ep-tidy on ep-import output is a no-op
     cfg = os.path.join(home, ".config", "ep-import", "config.json")

@@ -42,55 +42,55 @@ def build(T):
     def D(*p):
         return os.path.join(R, *p)
 
-    g = D("TECHNO")
+    g = D("JAZZ")
     # vinyl sides, feat. in the title
-    a = g + "/ARK - Arkpocalypse Now [Perlon 79] VINYL 2010"
-    mk(a + "/A1 ark - puince (feat lippie).mp3", artist="ark", albumartist="ark", album="Arkpocalypse Now", title="Puince (feat. Lippie)", label="Perlon", catalognum="PERL79CD", year=2010)
-    mk(a + "/B1 ark - arkpocalypse now.mp3", artist="ark", albumartist="ark", album="Arkpocalypse Now", title="Arkpocalypse Now", label="Perlon", catalognum="PERL79CD", year=2010)
-    touch(a + "/ark - arkpocalypse now [perlon 79] vinyl 2010.jpg")
-    touch(a + "/ark - arkpocalypse now [perlon 79] vinyl 2010 back.jpg")
+    a = g + "/The Velvet Owls - Midnight Harbour [Moonfield 12] VINYL 2019"
+    mk(a + "/A1 the velvet owls - lantern (feat june ray).mp3", artist="the velvet owls", albumartist="the velvet owls", album="Midnight Harbour", title="Lantern (feat. June Ray)", label="Moonfield", catalognum="MF012", year=2019)
+    mk(a + "/B1 the velvet owls - midnight harbour.mp3", artist="the velvet owls", albumartist="the velvet owls", album="Midnight Harbour", title="Midnight Harbour", label="Moonfield", catalognum="MF012", year=2019)
+    touch(a + "/the velvet owls - midnight harbour [moonfield 12] vinyl 2019.jpg")
+    touch(a + "/the velvet owls - midnight harbour [moonfield 12] vinyl 2019 back.jpg")
     touch(a + "/info.txt")
     touch(a + "/.DS_Store")
     # no label tags: bracket from the folder name
-    r = g + "/Robag Wruhme - Wuppdeckmischmampflux [Pampa 004] 2008"
-    mk(r + "/01 - Robag Wruhme - Wuppdeckmischmampflux.mp3", artist="Robag Wruhme", title="Wuppdeckmischmampflux", album="Wuppdeckmischmampflux")
-    mk(r + "/02 - Robag Wruhme - Kleine Kaiser.mp3", artist="Robag Wruhme", title="Kleine Kaiser", album="Wuppdeckmischmampflux")
+    r = g + "/Copper Lanterns - Hollow Pines [Fernwood 004] 2008"
+    mk(r + "/01 - Copper Lanterns - Hollow Pines.mp3", artist="Copper Lanterns", title="Hollow Pines", album="Hollow Pines")
+    mk(r + "/02 - Copper Lanterns - Quiet Roads.mp3", artist="Copper Lanterns", title="Quiet Roads", album="Hollow Pines")
     touch(r + "/Cover.JPG")
     touch(r + "/Thumbs.db")
     # feat. artist and an NFD folder name
-    pn = unicodedata.normalize("NFD", "Prompt feat Onuba - Albaic\u00edn [7noise 04] VINYL 2008")
+    pn = unicodedata.normalize("NFD", "Marigold Lane feat Sable Wren - Alameda [tideglass 04] VINYL 2008")
     p = g + "/" + pn
-    mk(p + "/A1 prompt - albaicin.flac", artist="Prompt feat. Onuba", album="Albaic\u00edn", title="Albaic\u00edn", year=2008, label="7noise", catalognum="7NOISE04")
-    mk(p + "/B1 prompt - albaicin (dub).flac", artist="Prompt feat. Onuba", album="Albaic\u00edn", title="Albaic\u00edn (Dub)", year=2008, label="7noise", catalognum="7NOISE04")
+    mk(p + "/A1 marigold lane - alameda.flac", artist="Marigold Lane feat. Sable Wren", album="Alameda", title="Alameda", year=2008, label="tideglass", catalognum="TG04")
+    mk(p + "/B1 marigold lane - alameda (dub).flac", artist="Marigold Lane feat. Sable Wren", album="Alameda", title="Alameda (Dub)", year=2008, label="tideglass", catalognum="TG04")
     touch(p + "/" + pn + " back.jpg")
     touch(p + "/" + pn + " cover back.jpg")
     touch(p + "/" + pn + ".jpg")
     # apostrophe and question mark
-    f = g + "/Roman Fl\u00fcgel - Geht's Noch? [Playhouse 100] 2010"
-    mk(f + "/01 Roman Fl\u00fcgel - Gehts noch ?.mp3", artist="Roman Fl\u00fcgel", albumartist="Roman Fl\u00fcgel", album="Geht's Noch?", title="Gehts noch ?", label="Playhouse", catalognum="PLAY 100", year=2010)
+    f = g + "/The Paper Kites - Where's the Moon? [Lanternglass 100] 2010"
+    mk(f + "/01 The Paper Kites - Wheres the moon ?.mp3", artist="The Paper Kites", albumartist="The Paper Kites", album="Where's the Moon?", title="Wheres the moon ?", label="Lanternglass", catalognum="LG 100", year=2010)
     touch(f + "/folder.jpg")
     # loose files
-    mk(g + "/Alex Smoke - Dreamer.mp3", artist="Alex Smoke", title="Dreamer", album="Some Other Compilation", year=2005)
+    mk(g + "/June Harrow - Dreamer.mp3", artist="June Harrow", title="Dreamer", album="Some Other Compilation", year=2005)
     mk(g + "/mystery track.flac")
     # various artists, multi disc
-    k = g + "/VA - Kompakt Total 9 [Kompakt 100] 2008"
+    k = g + "/VA - Winter Sessions 9 [Northgate 100] 2008"
     for cd in (1, 2):
         for n in (1, 2):
-            mk(k + "/CD%d/%02d - Artist%d - Tune %d.mp3" % (cd, n, cd, n), artist="Artist%d" % cd, album="Total 9", albumartist="Various Artists",
-               title="Tune %d" % n, track=n, disc=cd, disctotal=2, label="Kompakt", catalognum="KOMPAKT CD 100", year=2008, comp=True)
+            mk(k + "/CD%d/%02d - Artist%d - Tune %d.mp3" % (cd, n, cd, n), artist="Artist%d" % cd, album="Winter Sessions 9", albumartist="Various Artists",
+               title="Tune %d" % n, track=n, disc=cd, disctotal=2, label="Northgate", catalognum="NORTHGATE CD 100", year=2008, comp=True)
     touch(k + "/CD1/CD1.JPG")
     # _A folder and an A bucket
-    mk(D("DEEP HOUSE", "_A", "Lawrence - Lowlights [Dial 12] 2009", "01 Lawrence - Friday's Child.mp3"), artist="Lawrence", albumartist="Lawrence", album="Lowlights", title="Friday's Child", label="Dial", catalognum="Dial 12", year=2009)
-    mk(D("DEEP HOUSE", "A", "Somebody - Else [X 1] 2001", "01 - Somebody - Else.mp3"), artist="Somebody", album="Else", title="Else", label="X", catalognum="X 1", year=2001)
-    h = D("HOUSE")
+    mk(D("CLASSICAL", "_A", "Hazel Quartet - Winter Rooms [Cedar 12] 2009", "01 Hazel Quartet - Friday Letters.mp3"), artist="Hazel Quartet", albumartist="Hazel Quartet", album="Winter Rooms", title="Friday Letters", label="Cedar", catalognum="Cedar 12", year=2009)
+    mk(D("CLASSICAL", "A", "Somebody - Else [X 1] 2001", "01 - Somebody - Else.mp3"), artist="Somebody", album="Else", title="Else", label="X", catalognum="X 1", year=2001)
+    h = D("ROCK")
     # already formatted
-    af = h + "/ark - arkpocalypse now [perlon perl79cd] 2010"
-    mk(af + "/a1 - ark feat. lippie - puince.mp3", artist="ark feat. lippie", albumartist="ark", album="arkpocalypse now", title="puince", label="perlon", catalognum="perl79cd", year=2010)
-    mk(af + "/b1 - ark - arkpocalypse now.mp3", artist="ark", albumartist="ark", album="arkpocalypse now", title="arkpocalypse now", label="perlon", catalognum="perl79cd", year=2010)
+    af = h + "/the velvet owls - midnight harbour [moonfield mf012] 2019"
+    mk(af + "/a1 - the velvet owls feat. june ray - lantern.mp3", artist="the velvet owls feat. june ray", albumartist="the velvet owls", album="midnight harbour", title="lantern", label="moonfield", catalognum="mf012", year=2019)
+    mk(af + "/b1 - the velvet owls - midnight harbour.mp3", artist="the velvet owls", albumartist="the velvet owls", album="midnight harbour", title="midnight harbour", label="moonfield", catalognum="mf012", year=2019)
     touch(af + "/cover.jpg")
-    touch(af + "/ark - arkpocalypse now [perlon perl79cd] 2010 back.jpg")
+    touch(af + "/the velvet owls - midnight harbour [moonfield mf012] 2019 back.jpg")
     # old lowercase name without label: still upgraded
-    mk(h + "/chymera - perception 2021/01 chymera - perception.mp3", artist="Chymera", albumartist="Chymera", album="Perception", title="Perception", label="Aiu", catalognum="AIU 1", year=2021)
+    mk(h + "/silver arcade - night drive 2021/01 silver arcade - night drive.mp3", artist="Silver Arcade", albumartist="Silver Arcade", album="Night Drive", title="Night Drive", label="Glasshouse", catalognum="GLH 1", year=2021)
     # case-only rename (folder and files)
     mk(h + "/Foo - Bar [Lab 1] 2001/01 - Foo - Bar.MP3", artist="Foo", albumartist="Foo", album="Bar", title="Bar", label="Lab", catalognum="Lab 1", year=2001)
     touch(h + "/Foo - Bar [Lab 1] 2001/COVER.JPG")
@@ -103,7 +103,7 @@ def build(T):
     mk(h + "/Various - Pack - Part 1/Sub Two/01 - c.mp3", artist="z", title="c")
     # skipped by tidy_skip
     mk(D("MY MUSIC", "Project - Demo/01 demo.mp3"), artist="me", title="demo")
-    mk(D("_INBOX", "House", "Whatever - X/01 x.mp3"), artist="w", title="x")
+    mk(D("_INBOX", "Jazz", "Whatever - X/01 x.mp3"), artist="w", title="x")
     touch(h + "/.DS_Store")
     touch(R + "/.DS_Store")
     # outside the library root

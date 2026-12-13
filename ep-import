@@ -6,11 +6,11 @@ ep-import copies releases from an inbox or a folder into the library
 
 Usage:
   ep-import [--dry-run]                                 process everything in the inbox
-  ep-import --genre "deep house" [--a-class] [--dry-run] PATH...
+  ep-import --genre "jazz" [--a-class] [--dry-run] PATH...
   ep-import --show-config
 
 Inbox layout:  <inbox>/<genre>/<release folder or loose tracks>
-               <inbox>/<genre>/_A/<release folder or loose tracks>   (A-class)
+               <inbox>/<genre>/_A/<release folder or loose tracks>   (_A = your favourites)
 In place:      ep-tidy [--dry-run] [PATH...]   (symlink: ln -s ep-import ep-tidy; see ep-tidy --help)
 Config: ~/.config/ep-import/config.json   (or $EP_CONFIG)
 Needs mutagen and mediafile (pip install mutagen mediafile). If this Python lacks them, the
@@ -277,7 +277,7 @@ def junk_title(s):
     return bool(re.search(r"_|\)\d+$|\bmix\d\b|\(eqd\)", s, re.I))
 
 def pick_title(tag, fn):
-    """Tag title is normally the cleanest; use the file name when the tag is scene junk or only differs by punctuation."""
+    """Tag title is normally the cleanest; use the file name when the tag is download junk or only differs by punctuation."""
     tag, fn = clean(tag), clean(fn)
     if not tag:
         return fn
@@ -1049,12 +1049,12 @@ def tidy_undo(spec, dry):
     return 1 if bad else 0
 
 def main_tidy(argv):
-    ap = argparse.ArgumentParser(prog="ep-tidy", description="Tidy music releases IN PLACE under the EPs library: rename "
+    ap = argparse.ArgumentParser(prog="ep-tidy", description="Tidy music releases IN PLACE under your library root: rename "
                                  "folders/tracks/extras to the standard format and write tags. Never moves a release to another folder.")
-    ap.add_argument("paths", nargs="*", help="EPs root, genre/_A/bucket folder, a release folder or a loose track (default: current folder)")
+    ap.add_argument("paths", nargs="*", help="library root, genre/_A/bucket folder, a release folder or a loose track (default: current folder)")
     ap.add_argument("--dry-run", "-n", action="store_true", help="only show the plan")
     ap.add_argument("--genre", help="override the genre inferred from the path")
-    ap.add_argument("--a-class", action="store_true", help="override: treat as A-class (normally any _A folder in the path)")
+    ap.add_argument("--a-class", action="store_true", help="override: treat as favourites/_A (normally any _A folder in the path)")
     ap.add_argument("--clean", action="store_true", help="also move junk files (.DS_Store, Thumbs.db, desktop.ini, .directory) to the undo stash")
     ap.add_argument("--force", action="store_true", help="allow paths outside library_root")
     ap.add_argument("--undo", metavar="FILE", help="reverse the renames of an undo log (FILE or 'last')")
@@ -1114,7 +1114,7 @@ def main():
     ap = argparse.ArgumentParser(prog="ep-import", description="Tag, lowercase-rename and file music releases.")
     ap.add_argument("paths", nargs="*", help="release folders, loose tracks, or a folder of releases")
     ap.add_argument("--genre", help="genre folder to file into (required with PATHs)")
-    ap.add_argument("--a-class", action="store_true", help="file under the genre's _A (A-class) folder")
+    ap.add_argument("--a-class", action="store_true", help="file under the genre's _A (favourites) folder")
     ap.add_argument("--dry-run", "-n", action="store_true", help="only show what would happen")
     ap.add_argument("--no-beets", action="store_true", help="do not register in the beets database")
     ap.add_argument("--show-config", action="store_true")

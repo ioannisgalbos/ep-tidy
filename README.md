@@ -226,7 +226,7 @@ PATH      library root, genre folder, _A folder, sub-bucket folder, one release 
   JAZZ/
     _A/                          your favourites of this genre
       the velvet owls - midnight harbour [moonfield mf012] 2019/
-    copper lanterns - hollow pines [fernwood 004] 2008/
+    copper lanterns - hollow pines [fernwood fw004] 2008/
   ROCK/
   HIP-HOP/
   CLASSICAL/
@@ -304,8 +304,8 @@ JAZZ/                                    2019/
   the velvet owls - midnight harbour       moonfield/
     [moonfield mf012] 2019/                  the velvet owls - midnight harbour [moonfield mf012] 2019/
 ROCK/                                    2008/
-  copper lanterns - hollow pines           fernwood 004/
-    [fernwood 004] 2008/                     copper lanterns - hollow pines [fernwood 004] 2008/
+  copper lanterns - hollow pines           fernwood/
+    [fernwood fw004] 2008/                     copper lanterns - hollow pines [fernwood fw004] 2008/
 FOLK/                                    unknown year/
   june harrow - dreamer/                   unknown label/
                                              june harrow - dreamer/
@@ -320,7 +320,7 @@ JAZZ/                                    the velvet owls/
     [moonfield mf012] 2019/              copper lanterns/
 ROCK/                                      2008 - hollow pines/
   copper lanterns - hollow pines
-    [fernwood 004] 2008/
+    [fernwood fw004] 2008/
 ```
 
 **3. Genre / artist / release** (`"layout": "{genre}/{artist}/{release}"`)

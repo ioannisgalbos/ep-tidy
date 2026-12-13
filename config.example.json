@@ -1,0 +1,12 @@
+{
+  "library_root": "~/Music/EPs",
+  "tidy_skip": ["MY MUSIC", "MIXES & LIVESETS", "_INBOX", "_processed"],
+
+  "inbox": "~/Music/EPs/_INBOX",
+  "library": "~/Music/EPs",
+  "beets_config": "~/.config/beets/config.yaml",
+  "beet": "beet",
+  "register_in_beets": true,
+
+  "python": ""
+}

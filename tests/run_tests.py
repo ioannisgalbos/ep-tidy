@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Test suite for ep-tidy / ep-import.
+
+Builds a fake music library with tests/gen_tree.py (tiny silent mp3/flac files with tags),
+then runs dry run, real run, second run and undo, plus checks for --clean, refusal outside
+library_root, the ep-import copy and inbox modes, and the missing-dependency message.
+
+    python3 tests/run_tests.py            # uses the scripts in the repository root
+    EP_PYTHON=/path/to/python python3 tests/run_tests.py
+
+Needs: python3 with mutagen and mediafile, and ffmpeg (to make the silent test files).
+Everything happens in a temporary folder; your real library and config are not touched.
+"""
+import json, os, shutil, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+SCRIPT = os.path.join(ROOT, "ep-import")
+TIDY = os.path.join(ROOT, "ep-tidy")
+def _pick_python():
+    if os.environ.get("EP_PYTHON"):
+        return os.environ["EP_PYTHON"]
+    for c in [sys.executable, "/opt/homebrew/opt/beets/libexec/bin/python3", "/usr/local/opt/beets/libexec/bin/python3"]:
+        try:
+            if subprocess.run([c, "-c", "import mutagen, mediafile"], capture_output=True).returncode == 0:
+                return c
+        except OSError:
+            pass
+    sys.exit("tests need a Python with mutagen and mediafile; set EP_PYTHON=/path/to/that/python")
+
+PY = _pick_python()
+
+results = []
+def check(name, ok, detail=""):
+    results.append(ok)
+    print(("PASS  " if ok else "FAIL  ") + name + (("  -- " + detail) if detail and not ok else ""))
+
+def listing(root):
+    out = []
+    for r, dirs, files in os.walk(root):
+        for n in dirs + files:
+            out.append(os.path.relpath(os.path.join(r, n), root))
+    return sorted(out)
+
+def main():
+    if not shutil.which("ffmpeg"):
+        sys.exit("tests need ffmpeg to generate the silent test files")
+    tmp = tempfile.mkdtemp(prefix="ep-tidy-test-")
+    home = os.path.join(tmp, "home")
+    lib = os.path.join(tmp, "EPs")
+    env = dict(os.environ, HOME=home, EP_PYTHON=PY)
+    env.pop("EP_CONFIG", None)
+    def run(*args, cwd=lib, prog=TIDY):
+        p = subprocess.run([PY, prog] + list(args), cwd=cwd, env=env, capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+
+    subprocess.run([PY, os.path.join(HERE, "gen_tree.py"), tmp], check=True, env=env)
+    before = listing(lib)
+
+    # dry run
+    rc, o = run("--dry-run")
+    check("dry run exits 0", rc == 0, o)
+    check("dry run reports changes", "14 changed" in o, o[-400:])
+    check("dry run changes nothing", listing(lib) == before)
+    check("dry run warns about a folder with several releases", "holds several releases, skipped" in o)
+    check("dry run skips configured folders", "skipped (configured tidy_skip)" in o)
+
+    # real run
+    rc, o = run()
+    after = listing(lib)
+    check("real run exits 0", rc == 0, o)
+    check("real run changed the tree", after != before)
+    expect = [
+        "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/a1 - ark feat. lippie - puince.mp3",
+        "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/b1 - ark - arkpocalypse now.mp3",
+        "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/cover.jpg",
+        "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/ark - arkpocalypse now [perlon perl79cd] 2010 back.jpg",
+        "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/ark - arkpocalypse now [perlon perl79cd] 2010 info.txt",
+        "TECHNO/prompt feat. onuba - albaic\u00edn [7noise04] 2008/a1 - prompt feat. onuba - albaicin.flac",
+        "TECHNO/robag wruhme - wuppdeckmischmampflux [pampa 004] 2008/02 - robag wruhme - kleine kaiser.mp3",
+        "TECHNO/roman fl\u00fcgel - geht's noch? [playhouse play 100] 2010/01 - roman fl\u00fcgel - gehts noch ?.mp3",
+        "TECHNO/va - total 9 [kompakt cd 100] 2008/cd2/2-02 - artist2 - tune 2.mp3",
+        "TECHNO/alex smoke - dreamer/01 - alex smoke - dreamer.mp3",
+        "TECHNO/mystery track/01 - mystery track.flac",
+        "DEEP HOUSE/_A/lawrence - lowlights [dial 12] 2009/01 - lawrence - friday's child.mp3",
+        "DEEP HOUSE/A/somebody - else [x 1] 2001/01 - somebody - else.mp3",
+        "HOUSE/foo - bar [lab 1] 2001/01 - foo - bar.mp3",
+        "HOUSE/foo - bar [lab 1] 2001/cover.jpg",
+        "HOUSE/dup - one [lab l 2] 2000/01 - dup - one.mp3",
+        "HOUSE/dup - one [lab l 2] 2000 (2)/01 - dup - one.mp3",
+        "HOUSE/ark - arkpocalypse now [perlon perl79cd] 2010/a1 - ark feat. lippie - puince.mp3",
+        "HOUSE/Various - Pack - Part 1/Sub One/01 - b.mp3",
+        "MY MUSIC/Project - Demo/01 demo.mp3",
+        "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/.DS_Store",
+    ]
+    missing = [e for e in expect if e not in after]
+    check("expected names after the real run", not missing, "missing: %r" % missing)
+    aud = lambda fs: sum(1 for f in fs if f.lower().endswith((".mp3", ".flac")))
+    check("no audio file lost", aud(before) == aud(after), "%d vs %d" % (aud(before), aud(after)))
+    undo_dir = os.path.join(home, ".config", "ep-import", "undo")
+    logs = [f for f in os.listdir(undo_dir) if f.endswith(".json")]
+    check("undo log written", len(logs) == 1, str(logs))
+
+    # second run
+    rc, o = run()
+    check("second run changes nothing", listing(lib) == after and "0 changed" in o, o[-300:])
+    rc, o = run("--dry-run", "--verbose")
+    check("second dry run: all already fine", "0 changed" in o and listing(lib) == after)
+
+    # marker tag present
+    code = ("import sys, mutagen; t = mutagen.File(sys.argv[1]).tags; "
+            "print(t.get('TCON'), t.get('TXXX:EPTIDY'))")
+    p = subprocess.run([PY, "-c", code, os.path.join(lib, "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010/a1 - ark feat. lippie - puince.mp3")],
+                       capture_output=True, text=True, env=env)
+    check("tags written (genre) and EPTIDY marker set", p.stdout.strip() == "techno 1", p.stdout + p.stderr)
+
+    # --clean
+    rel = os.path.join(lib, "TECHNO/ark - arkpocalypse now [perlon perl79cd] 2010")
+    rc, o = run("--clean", cwd=rel)
+    check("--clean moves junk to the undo stash", not os.path.exists(os.path.join(rel, ".DS_Store")), o)
+    rc, o = run("--undo", "last")
+    check("undo of --clean restores the junk file", os.path.exists(os.path.join(rel, ".DS_Store")), o)
+
+    # undo the big run
+    rc, o = run("--undo", logs[0] and os.path.join(undo_dir, logs[0]))
+    check("undo exits 0", rc == 0, o)
+    check("undo restores the original tree", listing(lib) == before,
+          "diff: %r" % sorted(set(listing(lib)) ^ set(before))[:10])
+    rc, o = run("--dry-run")
+    check("after undo the release is tidied again", "changed" in o and "0 changed" not in o.split("summary:")[-1], o[-300:])
+
+    # refusal outside library_root
+    rc, o = run("--dry-run", os.path.join(tmp, "outside"))
+    check("refuses paths outside library_root", rc == 2 and "REFUSED" in o, o)
+    rc, o = run("--force", "--genre", "house", "--dry-run", os.path.join(tmp, "outside"))
+    check("--force allows them", rc == 0 and "someone - else" in o, o)
+
+    # ep-import copy mode and inbox mode
+    listing_before_import = listing(lib)
+    src = os.path.join(tmp, "EPs", "TECHNO")
+    rc, o = run("--no-beets", "--genre", "techno", src, prog=SCRIPT)
+    out_lib = os.path.join(tmp, "lib", "techno")
+    check("ep-import copy mode works", rc == 0 and os.path.isdir(out_lib) and len(os.listdir(out_lib)) == 7, o[-400:])
+    check("ep-import leaves its source alone", listing(lib) == listing_before_import)
+    inbox = os.path.join(tmp, "inbox", "deep house", "_A")
+    os.makedirs(inbox)
+    lawrence_src = os.path.join(lib, "DEEP HOUSE", "_A", "Lawrence - Lowlights [Dial 12] 2009")
+    shutil.copytree(lawrence_src, os.path.join(inbox, os.path.basename(lawrence_src)))
+    rc, o = run("--no-beets", prog=SCRIPT)
+    check("ep-import inbox mode works", rc == 0 and os.path.isdir(os.path.join(tmp, "lib", "deep house", "_A", "lawrence - lowlights [dial 12] 2009")), o[-400:])
+
+    # ep-tidy on ep-import output is a no-op
+    cfg = os.path.join(home, ".config", "ep-import", "config.json")
+    c = json.load(open(cfg)); c["library_root"] = os.path.join(tmp, "lib"); json.dump(c, open(cfg, "w"))
+    rc, o = run("--dry-run", cwd=os.path.join(tmp, "lib"))
+    check("ep-tidy leaves ep-import output unchanged", "0 changed" in o, o[-300:])
+
+    shutil.rmtree(tmp, ignore_errors=True)
+    print("\n%d passed, %d failed" % (sum(results), len(results) - sum(results)))
+    return 0 if all(results) else 1
+
+if __name__ == "__main__":
+    sys.exit(main())

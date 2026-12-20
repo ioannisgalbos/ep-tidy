@@ -274,7 +274,7 @@ class App:
         self.b_about = ttk.Button(head, text="About", command=self.show_about)
         self.b_about.pack(side="right", padx=(0, PAD))
         self._about = None
-        self.menubar = None
+        self._macos_menubar = None   # the macOS menu bar, shared by every window (None elsewhere)
         if sys.platform == "darwin":
             self._setup_macos_menu()
 
@@ -592,8 +592,18 @@ class App:
         self.t_log.delete("1.0", "end")
         self.c.undo_last()
 
-    def show_help(self):
+    def _toplevel(self):
+        """A new window that keeps the same macOS menu bar as the main window."""
         w = tk.Toplevel(self.root)
+        if self._macos_menubar is not None:
+            try:
+                w.configure(menu=self._macos_menubar)
+            except tk.TclError:
+                pass
+        return w
+
+    def show_help(self):
+        w = self._toplevel()
         w.title("How tidy-ep works")
         p = self.pal
         try:
@@ -613,24 +623,86 @@ class App:
         ttk.Button(w, text="Close", command=w.destroy).pack(pady=PAD)
 
     def _setup_macos_menu(self):
-        """Make the macOS menu item "tidy-ep > About tidy-ep" open our About panel.
+        """The macOS menu bar: tidy-ep (About), File, Edit, Window and Help.
 
         Aqua Tk's built-in app menu calls Cocoa's standard About panel directly, unless the app defines
-        the tkAboutDialog command or puts a menu named "apple" on the menubar. We do both; macOS keeps
-        Services, Hide and Quit below our item. Only called on macOS, so Linux/Windows get no menubar."""
+        the tkAboutDialog command or puts a menu named "apple" on the menubar; we do both, and macOS keeps
+        Services, Hide and Quit below our item. The "window" menu is filled by macOS (Minimize, Zoom,
+        Bring All to Front, open windows). Every Toplevel gets the same menubar (see _toplevel), so the
+        menu bar does not change when About or How it works is in front. Only called on macOS."""
         try:
             self.root.createcommand("tkAboutDialog", self.show_about)
         except tk.TclError:
             pass
         try:
-            menubar = tk.Menu(self.root)
-            apple_menu = tk.Menu(menubar, name="apple", tearoff=False)
-            apple_menu.add_command(label="About tidy-ep", command=self.show_about)
-            menubar.add_cascade(menu=apple_menu)
+            menubar = tk.Menu(self.root, tearoff=False)
+            apple = tk.Menu(menubar, name="apple", tearoff=False)
+            apple.add_command(label="About tidy-ep", command=self.show_about)
+            menubar.add_cascade(menu=apple)
+
+            file_menu = tk.Menu(menubar, name="file", tearoff=False)
+            file_menu.add_command(label="Choose Music Folder\u2026", command=lambda: self.pick(self.v_source))
+            file_menu.add_command(label="Choose Target Folder\u2026", command=lambda: self.pick(self.v_target))
+            file_menu.add_separator()
+            file_menu.add_command(label="Preview (Dry Run)", command=lambda: self.start(True))
+            file_menu.add_command(label="Organise Now", command=lambda: self.start(False))
+            file_menu.add_command(label="Undo Last Run", command=self.undo)
+            file_menu.add_separator()
+            file_menu.add_command(label="Close Window", accelerator="Command-W", command=self.close_focused_window)
+            menubar.add_cascade(label="File", menu=file_menu)
+
+            edit = tk.Menu(menubar, name="edit", tearoff=False)
+            for label, event, key in (("Cut", "<<Cut>>", "X"), ("Copy", "<<Copy>>", "C"),
+                                      ("Paste", "<<Paste>>", "V"), ("Select All", "<<SelectAll>>", "A")):
+                if label == "Select All":
+                    edit.add_separator()
+                edit.add_command(label=label, accelerator="Command-" + key,
+                                 command=lambda e=event: self._edit_event(e))
+            menubar.add_cascade(label="Edit", menu=edit)
+
+            window = tk.Menu(menubar, name="window", tearoff=False)
+            menubar.add_cascade(label="Window", menu=window)
+
+            help_menu = tk.Menu(menubar, name="help", tearoff=False)
+            help_menu.add_command(label="How tidy-ep Works", command=self.show_help)
+            help_menu.add_command(label="tidy-ep on GitHub", command=self.open_homepage)
+            menubar.add_cascade(label="Help", menu=help_menu)
+
             self.root.config(menu=menubar)
-            self.menubar, self.apple_menu = menubar, apple_menu
+            self._macos_menubar = menubar
+            self._macos_menus = dict(apple=apple, file=file_menu, edit=edit, window=window, help=help_menu)
         except tk.TclError:
             pass
+
+    def _focused_toplevel(self):
+        try:
+            w = self.root.focus_get()
+        except (KeyError, tk.TclError):
+            w = None
+        return w.winfo_toplevel() if w is not None else self.root
+
+    def _edit_event(self, event):
+        """Cut / Copy / Paste / Select All from the menu bar act on the focused text field."""
+        try:
+            w = self.root.focus_get()
+        except (KeyError, tk.TclError):
+            w = None
+        if w is not None:
+            try:
+                w.event_generate(event)
+            except tk.TclError:
+                pass
+
+    def close_focused_window(self):
+        """File > Close Window: closes About / How it works, or the main window (asking if a run is going)."""
+        top = self._focused_toplevel()
+        if top is self.root or str(top) == str(self.root):
+            self.close()
+        else:
+            try:
+                top.destroy()
+            except tk.TclError:
+                pass
 
     def show_about(self):
         """The About tidy-ep panel (also the macOS menu item tidy-ep > About tidy-ep)."""
@@ -643,7 +715,7 @@ class App:
                     return self._about
             except tk.TclError:
                 pass
-        w = tk.Toplevel(self.root)
+        w = self._toplevel()
         self._about = w
         w.title("About tidy-ep")
         w.resizable(False, False)

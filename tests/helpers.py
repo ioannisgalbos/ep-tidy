@@ -85,6 +85,29 @@ def small_library(base):
     return lib
 
 
+EP_STEM = "A-Inc - Iron EP [Material 012] vinyl 2009"
+
+
+def ep_library(base):
+    """One vinyl EP laid out like a real collection: release-named front/back scans, other scans,
+    a PDF, an .nfo, a .cue and the owner's own tracklist .txt."""
+    lib = os.path.join(base, "music")
+    d = os.path.join(lib, "Minimal", EP_STEM)
+    common = dict(artist="A-Inc", albumartist="A-Inc", album="Iron EP", label="Material Series", catalognum="MATERIAL012",
+                  year=2009, genre="Minimal")
+    mk(os.path.join(d, "A1 a-inc - iron.mp3"), title="Iron", **common)
+    mk(os.path.join(d, "B2 a-inc - folk.mp3"), title="Folk", **common)
+    touch(os.path.join(d, EP_STEM + " front.jpg"), "front")
+    touch(os.path.join(d, EP_STEM + " back.jpg"), "back")
+    touch(os.path.join(d, "side a.jpeg"), "side a")
+    touch(os.path.join(d, "scan.png"), "scan")
+    touch(os.path.join(d, EP_STEM + ".pdf"), "pdf")
+    touch(os.path.join(d, "release.nfo"), "nfo")
+    touch(os.path.join(d, "iron.cue"), "cue")
+    touch(os.path.join(d, "tracklist.txt"), "my tracklist")
+    return lib, d
+
+
 class FakeWeb:
     """A fake opener for tidy_ep.metadata.Http: routes URL substrings to (status, headers, body)."""
 

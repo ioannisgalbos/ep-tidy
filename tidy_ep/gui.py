@@ -4,6 +4,7 @@ All decisions live in gui_model.AppController; this file only draws widgets and 
 """
 from __future__ import annotations
 
+import base64
 import os
 import sys
 import webbrowser
@@ -14,9 +15,9 @@ try:
 except ImportError:   # pragma: no cover - depends on the Python build
     tk = None
 
-from . import __version__
+from . import __version__, HOMEPAGE, COPYRIGHT, LICENSE, DESCRIPTION, CREDITS
 from . import config as cfg
-from .config import MODES
+from .config import MODES, ARTWORK_NAMINGS
 from .formats import FIELDS, PRESETS
 from .gui_model import AppController, ChipRow, HELP_TEXT, LARGE_NOTE, SEPARATORS, GROUPS, layout_examples
 from .metadata import PROVIDERS, TAG_FIELDS
@@ -44,6 +45,7 @@ PALETTES = {
         "muted": "#4d5159",           # secondary / helper text
         "warn": "#7a4d00",            # the "large collections take time" note
         "error": "#b00020",           # format problems
+        "link": "#0a58ca",            # clickable links (About)
         "before_bg": "#f6f6f6", "before_fg": "#1d1d1f",
         "after_bg": "#eef6ee", "after_fg": "#14261a",
         "log_bg": "#ffffff", "log_fg": "#1d1d1f",
@@ -58,6 +60,7 @@ PALETTES = {
         "muted": "#b8bcc6",
         "warn": "#f2b84b",
         "error": "#ff8a80",
+        "link": "#6cb4ff",
         "before_bg": "#1e1f22", "before_fg": "#d6d8de",
         "after_bg": "#19261e", "after_fg": "#dcf5e4",
         "log_bg": "#1b1c1f", "log_fg": "#e2e4ea",
@@ -70,7 +73,7 @@ PALETTES = {
 }
 
 # (background key, foreground key) pairs that must stay readable in both palettes
-SURFACE_PAIRS = (("window", "muted"), ("window", "warn"), ("window", "error"),
+SURFACE_PAIRS = (("window", "muted"), ("window", "warn"), ("window", "error"), ("window", "link"),
                  ("before_bg", "before_fg"), ("after_bg", "after_fg"), ("log_bg", "log_fg"),
                  ("help_bg", "help_fg"), ("select_bg", "select_fg"),
                  ("chip_bg", "chip_fg"), ("sep_bg", "sep_fg"), ("sel_bg", "sel_fg"))
@@ -268,6 +271,13 @@ class App:
         ttk.Label(head, text="   1. pick folders  \u2192  2. choose a layout  \u2192  3. (optional) metadata  \u2192  4. Dry Run, then Organise",
                   style="Muted.TLabel").pack(side="left")
         ttk.Button(head, text="How it works", command=self.show_help).pack(side="right")
+        self.b_about = ttk.Button(head, text="About", command=self.show_about)
+        self.b_about.pack(side="right", padx=(0, PAD))
+        self._about = None
+        try:   # macOS: the native "tidy-ep > About tidy-ep" menu item opens our panel
+            root.createcommand("tk::mac::ShowAboutPanel", self.show_about)
+        except tk.TclError:
+            pass
 
         body = ttk.Panedwindow(outer, orient="horizontal")
         body.pack(fill="both", expand=True, pady=(PAD, 0))
@@ -298,12 +308,24 @@ class App:
         ttk.Entry(tab, textvariable=self.v_skip).grid(row=9, column=0, sticky="we")
         self.v_tags = tk.BooleanVar(value=s.write_tags)
         self.v_junk = tk.BooleanVar(value=s.clean_junk)
+        self.v_essential = tk.BooleanVar(value=s.keep_only_essential)
+        self.v_artnaming = tk.StringVar(value=s.artwork_naming if s.artwork_naming in ARTWORK_NAMINGS else "release")
         ttk.Checkbutton(tab, text="Write tags to the files (artist, release, label, catno, year, genre)", variable=self.v_tags,
                         command=self.changed).grid(row=10, column=0, sticky="w", pady=(PAD * 2, 0))
         ttk.Checkbutton(tab, text="Clear out junk files (.DS_Store, Thumbs.db ...) into the undo stash", variable=self.v_junk,
                         command=self.changed).grid(row=11, column=0, sticky="w")
+        ttk.Checkbutton(tab, text="Remove extra non-audio files (keep only audio, release images, and info .txt)",
+                        variable=self.v_essential, command=self.changed).grid(row=12, column=0, columnspan=2, sticky="w")
+        ttk.Label(tab, text=".pdf, .nfo, .cue, .m3u ... go to the undo stash (copy mode: simply not copied), never deleted.",
+                  style="Muted.TLabel", wraplength=480).grid(row=13, column=0, columnspan=2, sticky="w", padx=(24, 0))
+        ttk.Label(tab, text="Artwork and info file names").grid(row=14, column=0, sticky="w", pady=(PAD * 2, 0))
+        art_labels = {"release": "Like the release folder  (<release> front.jpg, <release> back.jpg, <release> info.txt)",
+                      "short": "Short player names  (cover.jpg, back.jpg, artwork-02.jpg, info.txt)"}
+        for i, k in enumerate(ARTWORK_NAMINGS):
+            ttk.Radiobutton(tab, text=art_labels[k], value=k, variable=self.v_artnaming,
+                            command=self.changed).grid(row=15 + i, column=0, columnspan=2, sticky="w")
         ttk.Label(tab, text="Copy is the safest choice for a first try: your originals stay exactly as they are.",
-                  style="Muted.TLabel", wraplength=480).grid(row=12, column=0, columnspan=2, sticky="w", pady=(PAD * 2, 0))
+                  style="Muted.TLabel", wraplength=480).grid(row=18, column=0, columnspan=2, sticky="w", pady=(PAD * 2, 0))
         tab.columnconfigure(0, weight=1)
         for v in (self.v_source, self.v_target, self.v_skip):
             v.trace_add("write", lambda *a: self.changed())
@@ -373,13 +395,13 @@ class App:
         add(ttk.Checkbutton(tab, text="Also replace existing tags when the match is almost certain", variable=self.v_over,
                             command=self.changed), row=7, column=0, columnspan=3, sticky="w", padx=(24, 0))
         self.v_cover = tk.BooleanVar(value=s.fetch_cover)
-        add(ttk.Checkbutton(tab, text="Release artwork - save cover.jpg when a release has none", variable=self.v_cover,
+        add(ttk.Checkbutton(tab, text="Release artwork - download the front cover when a release has none", variable=self.v_cover,
                             command=self.changed), row=8, column=0, columnspan=3, sticky="w", pady=(PAD, 0))
         self.v_imgs = tk.BooleanVar(value=s.extra_images)
-        add(ttk.Checkbutton(tab, text="Extra images too (back cover, labels ...) as artwork-02.jpg ...", variable=self.v_imgs,
+        add(ttk.Checkbutton(tab, text="Extra images too (back cover, labels ...) when the release has no artwork yet", variable=self.v_imgs,
                             command=self.changed), row=9, column=0, columnspan=3, sticky="w", padx=(24, 0))
         self.v_info = tk.BooleanVar(value=s.write_info)
-        add(ttk.Checkbutton(tab, text="Release info file - write info.txt (label, catno, year, genre, tracklist, link)",
+        add(ttk.Checkbutton(tab, text="Release info file - write an info .txt (label, catno, year, genre, tracklist, link)",
                             variable=self.v_info, command=self.changed), row=10, column=0, columnspan=3, sticky="w", pady=(PAD, 0))
         add(ttk.Label(tab, text="Matches are scored; a doubtful match is ignored rather than written. Results are cached, "
                                 "so the real run after a Dry Run does not look everything up again. Online lookups are "
@@ -390,7 +412,7 @@ class App:
         pf = ttk.LabelFrame(right, text="Preview (example releases)", padding=PAD)
         pf.pack(fill="both", expand=True)
         ttk.Label(pf, text="Before").pack(anchor="w")
-        self.t_before = tk.Text(pf, height=9, wrap="none", font=self.mono, relief="flat", padx=4, pady=4)
+        self.t_before = tk.Text(pf, height=12, wrap="none", font=self.mono, relief="flat", padx=4, pady=4)
         self.t_before.pack(fill="x")
         ttk.Label(pf, text="After").pack(anchor="w", pady=(PAD, 0))
         self.t_after = tk.Text(pf, height=18, wrap="none", font=self.mono, relief="flat", padx=4, pady=4)
@@ -435,6 +457,7 @@ class App:
         self.mono = ("Menlo", 11) if sys.platform == "darwin" else ("DejaVu Sans Mono", 9)
         st.configure("Title.TLabel", font=("Helvetica", 18, "bold"))
         st.configure("Bold.TLabel", font=("Helvetica", 12, "bold"))
+        st.configure("AboutTitle.TLabel", font=("Helvetica", 22, "bold"))
 
     def apply_palette(self):
         """Colour every custom surface for the current appearance, always background AND foreground."""
@@ -443,6 +466,7 @@ class App:
         st.configure("Muted.TLabel", foreground=p["muted"])
         st.configure("Warn.TLabel", foreground=p["warn"])
         st.configure("Error.TLabel", foreground=p["error"])
+        st.configure("Link.TLabel", foreground=p["link"], font=("Helvetica", 12, "underline"))
         for t, kind in ((self.t_before, "before"), (self.t_after, "after"), (self.t_log, "log")):
             bg, fg = p[kind + "_bg"], p[kind + "_fg"]
             t.configure(background=bg, foreground=fg, insertbackground=fg,
@@ -480,6 +504,8 @@ class App:
         s.skip = [x.strip() for x in self.v_skip.get().split(",") if x.strip()]
         s.write_tags = self.v_tags.get()
         s.clean_junk = self.v_junk.get()
+        s.keep_only_essential = self.v_essential.get()
+        s.artwork_naming = self.v_artnaming.get()
         s.lowercase = self.v_lower.get()
         s.metadata_enabled = self.v_meta.get()
         s.provider = self.prov_names.get(self.v_prov.get(), "both")
@@ -586,6 +612,68 @@ class App:
         t.configure(state="disabled")
         t.pack(fill="both", expand=True)
         ttk.Button(w, text="Close", command=w.destroy).pack(pady=PAD)
+
+    def show_about(self):
+        """The About tidy-ep panel (also the macOS menu item tidy-ep > About tidy-ep)."""
+        if self._about is not None:
+            try:
+                if self._about.winfo_exists():
+                    self._about.deiconify()
+                    self._about.lift()
+                    self._about.focus_force()
+                    return self._about
+            except tk.TclError:
+                pass
+        w = tk.Toplevel(self.root)
+        self._about = w
+        w.title("About tidy-ep")
+        w.resizable(False, False)
+        try:
+            w.transient(self.root)
+        except tk.TclError:
+            pass
+        try:
+            w.configure(background=ttk.Style(self.root).lookup("TFrame", "background") or self.pal["window"])
+        except tk.TclError:
+            pass
+        f = ttk.Frame(w, padding=(36, 28, 36, 20))
+        f.pack(fill="both", expand=True)
+        self._about_icon = None
+        try:
+            from .macapp import icon_png
+            self._about_icon = tk.PhotoImage(master=w, data=base64.b64encode(icon_png(128)).decode("ascii"))
+            ttk.Label(f, image=self._about_icon).pack()
+        except Exception:   # a Tk without PNG support: the text is enough
+            pass
+        ttk.Label(f, text="tidy-ep", style="AboutTitle.TLabel").pack(pady=(12, 0))
+        ttk.Label(f, text="Version %s" % __version__, style="Muted.TLabel").pack(pady=(2, 0))
+        ttk.Label(f, text=DESCRIPTION, wraplength=340, justify="center").pack(pady=(14, 0))
+        self.about_link = ttk.Label(f, text=HOMEPAGE.replace("https://", ""), style="Link.TLabel", cursor="hand2")
+        self.about_link.pack(pady=(12, 0))
+        self.about_link.bind("<Button-1>", lambda e: self.open_homepage())
+        ttk.Label(f, text=CREDITS, style="Muted.TLabel", wraplength=340, justify="center").pack(pady=(12, 0))
+        ttk.Separator(f, orient="horizontal").pack(fill="x", pady=(16, 10))
+        ttk.Label(f, text="%s\n%s" % (COPYRIGHT.replace("Copyright ", ""), LICENSE), style="Muted.TLabel",
+                  justify="center").pack()
+        close = ttk.Button(f, text="Close", command=w.destroy, default="active")
+        close.pack(pady=(16, 0))
+        w.bind("<Escape>", lambda e: w.destroy())
+        w.bind("<Return>", lambda e: w.destroy())
+        try:
+            w.update_idletasks()
+            x = self.root.winfo_rootx() + (self.root.winfo_width() - w.winfo_reqwidth()) // 2
+            y = self.root.winfo_rooty() + max(40, (self.root.winfo_height() - w.winfo_reqheight()) // 3)
+            w.geometry("+%d+%d" % (max(0, x), max(0, y)))
+            close.focus_set()
+        except tk.TclError:
+            pass
+        return w
+
+    def open_homepage(self):
+        try:
+            webbrowser.open(HOMEPAGE)
+        except Exception:
+            pass
 
     def poll(self):
         for ev in self.c.drain():

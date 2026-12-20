@@ -5,6 +5,7 @@
     tidy-ep ~/Downloads/music --target ~/Music --mode copy --preset genre
     tidy-ep ~/Music --hierarchy "<genre>/<label>" --release-format "<artist> - <release> (<year>)"
     tidy-ep ~/Music --metadata --provider musicbrainz --fetch tags,cover,info --dry-run
+    tidy-ep ~/Music --keep-only-essential --artwork-naming short --dry-run
     tidy-ep --undo last
 
 Settings you choose in the app are saved in ~/.config/tidy-ep/config.json and used as the
@@ -52,6 +53,15 @@ def build_parser() -> argparse.ArgumentParser:
     tg.add_argument("--no-tags", dest="write_tags", action="store_false", default=None, help="do not write tags to the files")
     tg.add_argument("--tags", dest="write_tags", action="store_true", help="write tags (default)")
     g.add_argument("--clean-junk", action="store_true", default=None, help="move .DS_Store, Thumbs.db ... to the undo stash")
+    kg = g.add_mutually_exclusive_group()
+    kg.add_argument("--keep-only-essential", "--remove-extras", dest="keep_only_essential", action="store_true", default=None,
+                    help="remove everything in a release that is not audio, an image or an info .txt (.pdf, .nfo, .cue, "
+                         ".m3u ...): moved to the undo stash, or simply not copied with --mode copy")
+    kg.add_argument("--keep-extras", dest="keep_only_essential", action="store_false",
+                    help="keep every extra file (default)")
+    g.add_argument("--artwork-naming", choices=sorted(cfg.ARTWORK_NAMINGS),
+                   help="release (default): '<release> front.jpg', '<release> back.jpg', '<release> info.txt'; "
+                        "short: cover.jpg, back.jpg, artwork-02.jpg, info.txt")
     g = ap.add_argument_group("online metadata (Discogs / MusicBrainz)")
     mg = g.add_mutually_exclusive_group()
     mg.add_argument("--metadata", dest="metadata", action="store_true", default=None, help="look releases up online")
@@ -97,6 +107,10 @@ def settings_from_args(a, s: cfg.Settings) -> cfg.Settings:
         s.write_tags = a.write_tags
     if a.clean_junk:
         s.clean_junk = True
+    if a.keep_only_essential is not None:
+        s.keep_only_essential = a.keep_only_essential
+    if a.artwork_naming:
+        s.artwork_naming = a.artwork_naming
     if a.metadata is not None:
         s.metadata_enabled = a.metadata
     if a.provider:
@@ -123,7 +137,7 @@ def options_from_settings(s: cfg.Settings, dry_run: bool):
     from .engine import Options
     return Options(source=s.source, target=s.target if s.mode != "inplace" else "", mode=s.mode, formats=s.formats(),
                    skip=list(s.skip), dry_run=dry_run, write_tags=s.write_tags, clean_junk=s.clean_junk,
-                   metadata=s.metadata())
+                   keep_only_essential=s.keep_only_essential, artwork_naming=s.artwork_naming, metadata=s.metadata())
 
 
 def main(argv=None) -> int:

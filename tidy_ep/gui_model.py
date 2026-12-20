@@ -22,8 +22,13 @@ HELP_TEXT = """How tidy-ep works
 2. Layout - pick a preset or build your own with the field chips: click a chip to select it,
    use the arrows to move it, Swap to exchange two selected chips, x to remove it and + to add
    fields, separators or [bracket] groups. The preview on the right updates as you go.
+   Artwork and the info file are named after the release folder ('<release> front.jpg',
+   '<release> back.jpg', '<release> info.txt'), or with short player names (cover.jpg, back.jpg,
+   artwork-02.jpg, info.txt). "Remove extra non-audio files" drops .pdf, .nfo, .cue ... files: they
+   go to the undo stash (or are simply not copied), never deleted.
 3. Metadata (optional) - switch on online lookups to fill missing label, catalogue number, year
-   or genre from Discogs or MusicBrainz, download cover art and write an info.txt.
+   or genre from Discogs or MusicBrainz, download cover art when a release has none and write an
+   info file.
 4. Press "Preview (Dry Run)". Nothing is changed; the log shows every planned move.
    When it looks right, press "Organise now".
 
@@ -38,6 +43,9 @@ half-done - and simply run it again later: releases that are already in place ar
 
 LARGE_NOTE = ("Large collections can take a long time (hours for tens of thousands of tracks, longer with online "
               "metadata). Start with a Dry Run; you can cancel any time and undo afterwards.")
+
+# extra files of the first sample release: (before name, role) - role as in engine.artwork_name, or 'drop'
+SAMPLE_EXTRAS = [("front.jpg", "front"), ("back.jpg", "back"), ("release.nfo", "drop")]
 
 # sample releases for the live preview: (before path, release values, tracks [(before, disc, track, artist, title)])
 SAMPLES = [
@@ -370,10 +378,11 @@ class AppController:
         for i, (folder, vals, tracks) in enumerate(SAMPLES):
             last = i == len(SAMPLES) - 1
             before.append(("└── " if last else "├── ") + folder)
-            for j, tr in enumerate(tracks):
+            names = [tr[0] for tr in tracks] + ([x[0] for x in SAMPLE_EXTRAS] if i == 0 else [])
+            for j, name in enumerate(names):
                 if "loose" in folder:
                     break
-                before.append(("    " if last else "│   ") + ("└── " if j == len(tracks) - 1 else "├── ") + tr[0])
+                before.append(("    " if last else "│   ") + ("└── " if j == len(names) - 1 else "├── ") + name)
             v = release_values(vals["artist"], vals["release"], vals["label"], vals["catno"], vals["year"], vals["genre"], vals.get("va", False))
             if f.lowercase and v["artist"] == "VA":
                 v["artist"] = "va"
@@ -388,9 +397,16 @@ class AppController:
                 sub = ("cd%s/" % disc if f.lowercase else "CD%s/" % disc) if disc else ""
                 files.append(sub + name)
             if i == 0:
-                files.append("cover.jpg")
+                from .engine import artwork_name
+                naming = self.s.artwork_naming if self.s.artwork_naming in cfg.ARTWORK_NAMINGS else "release"
+                for name, role in SAMPLE_EXTRAS:
+                    ext = os.path.splitext(name)[1]
+                    if role in ("front", "back"):
+                        files.append(artwork_name(naming, rname, role, ext))
+                    elif not self.s.keep_only_essential:
+                        files.append(rname + ext)
                 if self.s.metadata_enabled and self.s.write_info:
-                    files.append("info.txt")
+                    files.append(artwork_name(naming, rname, "info"))
             after_entries.append((segs + [rname], files))
         if f.problems():
             return "\n".join(before), "Fix the format first:\n" + "\n".join(f.problems())

@@ -13,8 +13,12 @@ up whatever is missing on Discogs or MusicBrainz. Then it files each release whe
   writes an undo log, and *Undo last run* puts the files back where they were.
 - **Your layout:** pick a preset or arrange the fields yourself. You can reorder, swap, add and remove
   them. Empty fields disappear cleanly, so you never get `[]` or a dangling ` - `.
+- **Uniform artwork names:** covers, back covers, scans and the info file all follow the release folder
+  name (`<release> front.jpg`, `<release> back.jpg`, `<release> info.txt`), or short player names if you prefer.
+- **Tidy folders:** optionally remove everything that is not audio, a release image or an info `.txt`
+  (`.pdf`, `.nfo`, `.cue`, `.m3u` ...). Removed files go to the undo stash, never straight to the bin.
 - **Optional online metadata:** fill in a missing label, catalogue number, year or genre, download cover
-  art, and write an `info.txt`. Both Discogs and MusicBrainz are supported, and MusicBrainz needs no account.
+  art when a release has none, and write an info file. Both Discogs and MusicBrainz are supported, and MusicBrainz needs no account.
 - **Good with messy folders:** it handles vinyl sides (`A1`, `B2`), `feat.` artists, multi-disc releases
   (`CD1`, `CD2`), compilations (`VA`), loose tracks, covers and scans, and macOS case-only renames.
   Running it a second time changes nothing.
@@ -52,14 +56,14 @@ Music/
 │   └── Kite Parade - Slow Signals [Fernwood FRN-07] 2021/
 │       ├── 01 - Kite Parade - Slow Signals.flac
 │       ├── 02 - Kite Parade - Night Ferry.flac
-│       ├── cover.jpg
-│       └── info.txt
+│       ├── Kite Parade - Slow Signals [Fernwood FRN-07] 2021 front.jpg
+│       └── Kite Parade - Slow Signals [Fernwood FRN-07] 2021 info.txt
 ├── Moonfield/
 │   └── The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/
 │       ├── A1 - The Velvet Owls feat. June Ray - Lantern.flac
 │       ├── B1 - The Velvet Owls - Midnight Harbour.flac
-│       ├── cover.jpg
-│       └── info.txt
+│       ├── The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019 front.jpg
+│       └── The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019 info.txt
 ├── Northgate/
 │   └── VA - Winter Sessions 9 [Northgate NG100] 2008/
 │       ├── CD1/
@@ -67,8 +71,8 @@ Music/
 │       │   └── 1-02 - Artist Three - Interlude.mp3
 │       ├── CD2/
 │       │   ├── 2-01 - Artist Two - Finale.mp3
-│       │   └── cover.jpg
-│       └── info.txt
+│       │   └── VA - Winter Sessions 9 [Northgate NG100] 2008 front.jpg
+│       └── VA - Winter Sessions 9 [Northgate NG100] 2008 info.txt
 └── unknown label/
     └── June Harrow - Dreamer/
         └── 01 - June Harrow - Dreamer.mp3
@@ -82,8 +86,8 @@ Music/
 │   ├── Kite Parade - Slow Signals [Fernwood FRN-07] 2021/
 │   │   ├── 01 - Kite Parade - Slow Signals.flac
 │   │   ├── 02 - Kite Parade - Night Ferry.flac
-│   │   ├── cover.jpg
-│   │   └── info.txt
+│   │   ├── Kite Parade - Slow Signals [Fernwood FRN-07] 2021 front.jpg
+│   │   └── Kite Parade - Slow Signals [Fernwood FRN-07] 2021 info.txt
 │   └── VA - Winter Sessions 9 [Northgate NG100] 2008/
 │       ├── CD1/ ...
 │       └── CD2/ ...
@@ -94,8 +98,8 @@ Music/
     └── The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/
         ├── A1 - The Velvet Owls feat. June Ray - Lantern.flac
         ├── B1 - The Velvet Owls - Midnight Harbour.flac
-        ├── cover.jpg
-        └── info.txt
+        ├── The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019 front.jpg
+        └── The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019 info.txt
 ```
 
 Notes on the trees:
@@ -105,8 +109,12 @@ Notes on the trees:
   track number (`1-01`).
 - A loose track gets its own release folder.
 - A release with no label goes into `unknown label` (or `unknown genre`, and so on), never into an unnamed folder.
-- `cover.jpg` is the release cover. `info.txt` is only written when you switch on online metadata and
-  tick *Release info file*.
+- Artwork and the release info file are named after the release folder, like a hand-kept collection:
+  `<release> front.jpg` (the cover), `<release> back.jpg`, `<release> side a.jpg`, `<release> 02.jpg` for
+  other scans, and `<release> info.txt`. Prefer the short names media players look for? Choose
+  **Short player names** (`--artwork-naming short`) and you get `cover.jpg`, `back.jpg`, `artwork-02.jpg`
+  and `info.txt` instead. Switching back and forth simply renames the files.
+- The info file is only written when you switch on online metadata and tick *Release info file*.
 
 All names in this README are made up.
 
@@ -120,14 +128,14 @@ You can also use the installer from [python.org](https://www.python.org/download
 ### Option 1: one line in Terminal
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ioannisgalbos/ep-tidy/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ioannisgalbos/tidy-ep/main/install.sh | sh
 ```
 
 ### Option 2: from a clone
 
 ```sh
-git clone https://github.com/ioannisgalbos/ep-tidy.git
-cd ep-tidy
+git clone https://github.com/ioannisgalbos/tidy-ep.git
+cd tidy-ep
 ./install.sh
 ```
 
@@ -152,10 +160,10 @@ Updating keeps your settings. Run the same command you used to install:
 
 ```sh
 # installed with the one-line command: run it again
-curl -fsSL https://raw.githubusercontent.com/ioannisgalbos/ep-tidy/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ioannisgalbos/tidy-ep/main/install.sh | sh
 
 # installed from a clone
-cd ep-tidy
+cd tidy-ep
 git pull
 ./install.sh
 ```
@@ -181,6 +189,14 @@ Open **tidy-ep.app**, or run `tidy-ep --gui`. The window follows macOS Light and
 
    You can also list folders to leave alone (for example `_INBOX`), and choose whether to write tags
    and whether to clear out junk files such as `.DS_Store`.
+
+   - **Remove extra non-audio files** keeps only audio, release images (`.jpg`, `.png`, `.webp`, `.gif`,
+     `.bmp`, `.tif`) and info `.txt` files. Everything else in a release folder (`.pdf`, `.nfo`, `.cue`,
+     `.m3u`, `.sfv`, `.log`, `.url` ...) is moved to the undo stash when organising in place or moving, so
+     *Undo last run* brings every file back. When copying, those files are simply not copied.
+   - **Artwork and info file names:** *Like the release folder* (the default: `<release> front.jpg`,
+     `<release> back.jpg`, `<release> info.txt`) or *Short player names* (`cover.jpg`, `back.jpg`,
+     `artwork-02.jpg`, `info.txt`, which Jellyfin and Plex pick up automatically).
 2. **Layout.** Pick a preset, or build your own. Each part is a row of chips:
    - **Folders**: the folder levels inside your music folder, e.g. `label`, or `genre / label`.
    - **Release folder name**: e.g. `artist - release [label catno] year`.
@@ -196,6 +212,9 @@ Open **tidy-ep.app**, or run `tidy-ep --gui`. The window follows macOS Light and
    **Cancel** stops after the current release. **Undo last run** reverses the last real run.
 
 Your choices are saved and become the defaults for the terminal command too.
+
+**About tidy-ep** (in the macOS menu bar under *tidy-ep*, or the **About** button at the top right)
+shows the version, a short description, credits, copyright and the licence, with a link to this repository.
 
 ## Fields and formats
 
@@ -249,11 +268,13 @@ This is off by default. When you switch it on, you choose:
     of these. Each match is scored, and a doubtful match is ignored rather than written. Existing
     tags are only replaced if you also tick *replace existing tags*, and then only when the match is
     almost certain.
-  - **Release artwork:** `cover.jpg` (Discogs images or the MusicBrainz Cover Art Archive) when a release
-    has no cover, and optionally extra images (`artwork-02.jpg` and so on).
-  - **Release info file:** `info.txt` in the release folder with artist, title, label, catno, year,
-    genre and styles, format, country, tracklist and a link to the source. An `info.txt` that you wrote
-    yourself is never overwritten.
+  - **Release artwork:** the front cover (Discogs images or the MusicBrainz Cover Art Archive) when a
+    release has no cover, saved as `<release> front.jpg` (or `cover.jpg` with short names). *Extra images*
+    adds the back cover and other scans, but only for a release that has no artwork at all: tidy-ep never
+    piles online scans on top of the front and back scans you already have.
+  - **Release info file:** `<release> info.txt` (or `info.txt`) in the release folder with artist, title,
+    label, catno, year, genre and styles, format, country, tracklist and a link to the source. An info
+    file that you wrote yourself is never overwritten.
 
 tidy-ep is polite to these free services. It makes about one MusicBrainz request per second with a
 proper User-Agent, follows the Discogs rate limits and `Retry-After`, and keeps a local cache in
@@ -272,6 +293,7 @@ tidy-ep ~/Downloads/new --target ~/Music --mode copy --preset genre
 tidy-ep ~/Music --hierarchy "<genre>/<label>" --release-format "<artist> - <release> (<year>)"
 tidy-ep ~/Music --track-format "<track>. <title>" --lowercase --dry-run
 tidy-ep ~/Music --metadata --provider musicbrainz --fetch tags,cover,info --dry-run
+tidy-ep ~/Music --keep-only-essential --artwork-naming short --dry-run
 tidy-ep --undo                                           # reverse the last real run
 tidy-ep --show-config                                    # effective settings (the token is masked)
 ```
@@ -287,6 +309,8 @@ tidy-ep --show-config                                    # effective settings (t
 | `--lowercase` / `--keep-case` | capitalisation |
 | `--no-tags` | do not write tags |
 | `--clean-junk` | move `.DS_Store`, `Thumbs.db` and similar files to the undo stash |
+| `--keep-only-essential` (`--remove-extras`) / `--keep-extras` | remove everything that is not audio, a release image or an info `.txt` (undo stash; not copied in copy mode) |
+| `--artwork-naming release\|short` | `<release> front.jpg` / `<release> back.jpg` / `<release> info.txt` (default), or `cover.jpg` / `back.jpg` / `artwork-02.jpg` / `info.txt` |
 | `--metadata` / `--no-metadata`, `--provider both\|musicbrainz\|discogs` | online lookups |
 | `--fetch tags,cover,images,info`, `--tag-fields label,catno,year,genre`, `--overwrite-tags` | what to fetch |
 | `--set-discogs-token [TOKEN]` | save your Discogs token |
@@ -306,8 +330,11 @@ tidy-ep --show-config                                    # effective settings (t
   A folder such as `Folk/` that only holds loose singles is treated as loose tracks.
 - Values come from the tags first, then from the folder name (e.g. `Artist - Title [Label 123] 2019`),
   then from the file names. When tags and names disagree, a note in the log says which was used.
-- The cover is chosen from `cover`, `folder`, `front` and similar images and named `cover.jpg`. Other files
-  (back covers, scans, booklets, `.nfo`) are kept and renamed after the release.
+- The cover is chosen from `cover`, `folder`, `front` and similar images and named `<release> front.jpg`
+  (`cover.jpg` with short names). Back covers become `<release> back.jpg`, described scans keep their
+  description (`<release> side a.jpg`, `<release> inlay.jpg`) and other images are numbered
+  (`<release> 02.jpg`). Other files (booklets, `.pdf`, `.nfo`) are kept and renamed after the release,
+  unless you choose *Remove extra non-audio files*.
 - Tags written: album, album artist, label, catalogue number, year, genre, plus an invisible `EPTIDY`
   marker. On the next run, a release with the marker is read from its tags only, so your own naming
   formats are never parsed back by mistake.
@@ -319,7 +346,8 @@ tidy-ep --show-config                                    # effective settings (t
 Every real run writes `~/.config/tidy-ep/undo/<date>.json`. *Undo last run* (or `tidy-ep --undo`) reverses
 moves and renames, deletes copies and downloaded files, and recreates removed folders. Changes to
 **tags** cannot be undone, so use the Dry Run, or *Copy into a target folder*, if you are unsure.
-Junk files cleared with *clean junk* are kept in the undo folder and come back with an undo.
+Junk files cleared with *clean junk*, and extra files removed with *Remove extra non-audio files*, are
+kept in the undo folder and come back with an undo.
 
 ## Classic ep-tidy and ep-import
 

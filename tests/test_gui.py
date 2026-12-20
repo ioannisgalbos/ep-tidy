@@ -544,6 +544,166 @@ class WindowExampleTests(unittest.TestCase):
         self._check(False)
 
 
+class ArtworkPreviewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="tidy-ep-gui-")
+        self.c = AppController(cfg.Settings(source=self.tmp), conf_path=os.path.join(self.tmp, "c.json"), conf_dir=self.tmp)
+        self.c.apply_preset("label")
+        self.rn = "The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_release_naming_is_the_default_in_the_preview(self):
+        before, after = self.c.preview()
+        self.assertIn("front.jpg", before)
+        self.assertIn("back.jpg", before)
+        self.assertIn(self.rn + " front.jpg", after)
+        self.assertIn(self.rn + " back.jpg", after)
+        self.assertNotIn("cover.jpg", after)
+        self.c.s.metadata_enabled = True
+        self.assertIn(self.rn + " info.txt", self.c.preview()[1])
+
+    def test_short_naming_in_the_preview(self):
+        self.c.s.artwork_naming = "short"
+        self.c.s.metadata_enabled = True
+        after = self.c.preview()[1]
+        for n in ("cover.jpg", "back.jpg", "info.txt"):
+            self.assertIn("── " + n, after)
+        self.assertNotIn(self.rn + " front.jpg", after)
+
+    def test_keep_only_essential_in_the_preview(self):
+        self.assertIn(self.rn + ".nfo", self.c.preview()[1])
+        self.c.s.keep_only_essential = True
+        self.assertNotIn(".nfo", self.c.preview()[1])
+        self.assertIn("release.nfo", self.c.preview()[0])
+
+    def test_lowercase_preview(self):
+        self.c.s.lowercase = True
+        self.assertIn(self.rn.lower() + " front.jpg", self.c.preview()[1])
+
+    def test_help_mentions_the_new_options(self):
+        self.assertIn("<release> front.jpg", HELP_TEXT)
+        self.assertIn("undo stash", HELP_TEXT)
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") and _tk_ok(), "needs tkinter and a display (e.g. xvfb-run)")
+class AboutDialogTests(unittest.TestCase):
+    def _build(self, dark):
+        import tkinter as tk
+        from tkinter import ttk
+        from tidy_ep import gui
+        root = tk.Tk()
+        self.addCleanup(lambda: root.winfo_exists() and root.destroy())
+        _force_theme(ttk.Style(root), dark)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        app = gui.App(root, AppController(cfg.Settings(source=tmp), conf_path=os.path.join(tmp, "c.json"), conf_dir=tmp))
+        root.update()
+        return root, app
+
+    @staticmethod
+    def _walk(w):
+        for c in w.winfo_children():
+            yield c
+            yield from AboutDialogTests._walk(c)
+
+    def _check(self, dark):
+        import tidy_ep
+        from tkinter import ttk
+        from tidy_ep import gui
+        root, app = self._build(dark)
+        p = gui.PALETTES["dark" if dark else "light"]
+        w = app.show_about()
+        root.update()
+        self.assertEqual(w.title(), "About tidy-ep")
+        labels = [c for c in self._walk(w) if c.winfo_class() == "TLabel"]
+        texts = [str(c.cget("text")) for c in labels]
+        self.assertIn("tidy-ep", texts)
+        self.assertIn("Version %s" % tidy_ep.__version__, texts)
+        self.assertIn("Version 2.0.0", texts)
+        self.assertIn(tidy_ep.DESCRIPTION, texts)
+        self.assertTrue(tidy_ep.DESCRIPTION.startswith("Music collection organiser for macOS & Terminal"))
+        self.assertIn("\u00a9 2026 Ioannis Galbos\nMIT License", texts)
+        self.assertIn("github.com/ioannisgalbos/tidy-ep", texts)
+        self.assertIn("Built with Python, Mutagen, MediaFile, Discogs API & MusicBrainz", texts)
+        # the vinyl icon, 128 px
+        imgs = [c for c in labels if str(c.cget("image"))]
+        self.assertEqual(len(imgs), 1)
+        self.assertEqual(app._about_icon.width(), 128)
+        # palette-aware text: muted and link colours follow the appearance
+        st = ttk.Style(root)
+        self.assertEqual(st.lookup("Link.TLabel", "foreground"), p["link"])
+        self.assertEqual(st.lookup("Muted.TLabel", "foreground"), p["muted"])
+        self.assertGreaterEqual(gui.contrast_ratio(p["window"], p["link"]), 4.5)
+        title = [c for c in labels if str(c.cget("text")) == "tidy-ep"][0]
+        self.assertEqual(str(title.cget("style")), "AboutTitle.TLabel")
+        # the link opens the repository in the browser
+        with mock.patch.object(gui.webbrowser, "open") as op:
+            app.about_link.event_generate("<Button-1>")
+            root.update()
+        op.assert_called_once_with("https://github.com/ioannisgalbos/tidy-ep")
+        # opening again reuses the same window; Escape closes it
+        self.assertIs(app.show_about(), w)
+        w.event_generate("<Escape>")
+        root.update()
+        self.assertFalse(w.winfo_exists())
+        buttons = [str(c.cget("text")) for c in self._walk(root) if c.winfo_class() == "TButton"]
+        self.assertIn("About", buttons)
+        self.assertIn("How it works", buttons)
+
+    def test_dark(self):
+        self._check(True)
+
+    def test_light(self):
+        self._check(False)
+
+    def test_header_button_and_macos_menu_hook(self):
+        root, app = self._build(False)
+        app.b_about.invoke()
+        root.update()
+        tops = [w for w in root.winfo_children() if w.winfo_class() == "Toplevel"]
+        self.assertEqual(len(tops), 1)
+        tops[0].destroy()
+        # the native "tidy-ep > About tidy-ep" menu item calls tk::mac::ShowAboutPanel
+        root.tk.call("tk::mac::ShowAboutPanel")
+        root.update()
+        tops = [w for w in root.winfo_children() if w.winfo_class() == "Toplevel" and w.winfo_exists()]
+        self.assertEqual(len(tops), 1)
+        self.assertEqual(tops[0].title(), "About tidy-ep")
+
+    def test_close_button(self):
+        root, app = self._build(True)
+        w = app.show_about()
+        root.update()
+        close = [c for c in self._walk(w) if c.winfo_class() == "TButton" and str(c.cget("text")) == "Close"]
+        self.assertEqual(len(close), 1)
+        close[0].invoke()
+        root.update()
+        self.assertFalse(w.winfo_exists())
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") and _tk_ok(), "needs tkinter and a display (e.g. xvfb-run)")
+class FoldersTabOptionsTests(unittest.TestCase):
+    def test_artwork_naming_and_cleanup_controls(self):
+        import tkinter as tk
+        from tidy_ep import gui
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        app = gui.App(root, AppController(cfg.Settings(source=tmp), conf_path=os.path.join(tmp, "c.json"), conf_dir=tmp))
+        root.update()
+        self.assertEqual(app.v_artnaming.get(), "release")
+        self.assertFalse(app.v_essential.get())
+        app.v_artnaming.set("short")
+        app.v_essential.set(True)
+        app.changed()
+        self.assertEqual((app.c.s.artwork_naming, app.c.s.keep_only_essential), ("short", True))
+        self.assertIn("cover.jpg", app.t_after.get("1.0", "end"))
+        self.assertNotIn(".nfo", app.t_after.get("1.0", "end"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

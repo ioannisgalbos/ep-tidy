@@ -1,8 +1,8 @@
 #!/bin/sh
 # Install tidy-ep (app + terminal commands) on macOS.  Also works on Linux (without the .app).
 #
-# From a clone:        git clone https://github.com/ioannisgalbos/ep-tidy.git && cd ep-tidy && ./install.sh
-# Straight from GitHub: curl -fsSL https://raw.githubusercontent.com/ioannisgalbos/ep-tidy/main/install.sh | sh
+# From a clone:        git clone https://github.com/ioannisgalbos/tidy-ep.git && cd tidy-ep && ./install.sh
+# Straight from GitHub: curl -fsSL https://raw.githubusercontent.com/ioannisgalbos/tidy-ep/main/install.sh | sh
 #
 # Options:
 #   --bin DIR        where the commands go (default ~/bin; a bare DIR argument works too)
@@ -19,7 +19,7 @@
 # and builds tidy-ep.app (no Xcode needed). Existing config files are never overwritten.
 set -eu
 
-REPO_URL=${TIDY_EP_REPO:-"https://github.com/ioannisgalbos/ep-tidy"}
+REPO_URL=${TIDY_EP_REPO:-"https://github.com/ioannisgalbos/tidy-ep"}
 REF=${TIDY_EP_REF:-"main"}
 HOME_DIR=${TIDY_EP_HOME:-"$HOME/.local/share/tidy-ep"}
 VENV="$HOME_DIR/venv"
@@ -47,7 +47,7 @@ while [ $# -gt 0 ]; do
     --python) [ $# -ge 2 ] || die "--python needs a path"; PY=$2; shift 2 ;;
     --dev) DEV=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
-    -h|--help) sed -n '2,22p' "$0" 2>/dev/null || say "see https://github.com/ioannisgalbos/ep-tidy"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" 2>/dev/null || say "see https://github.com/ioannisgalbos/tidy-ep"; exit 0 ;;
     -*) die "unknown option: $1" ;;
     *) BIN=$1; shift ;;
   esac

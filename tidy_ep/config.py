@@ -14,6 +14,11 @@ from .formats import FormatSpec, PRESETS, parse_hierarchy, hierarchy_text, DEFAU
 from .metadata import MetadataOptions, DEFAULT_TAG_FIELDS, TAG_FIELDS, PROVIDERS
 
 DEFAULT_SKIP = ["_INBOX", "_processed"]
+# how images and the release info file inside a release folder are named
+ARTWORK_NAMINGS = {
+    "release": "Release name, like your own folders ('<release> front.jpg', '<release> back.jpg', '<release> info.txt')",
+    "short": "Short player names (cover.jpg, back.jpg, artwork-02.jpg, info.txt) for Jellyfin / Plex",
+}
 MODES = {"inplace": "Organise in place (inside the music folder itself)",
          "copy": "Copy into a target folder (originals untouched)",
          "move": "Move into a target folder"}
@@ -40,6 +45,8 @@ class Settings:
     lowercase: bool = False
     write_tags: bool = True
     clean_junk: bool = False
+    keep_only_essential: bool = False       # remove everything but audio, release images and info .txt
+    artwork_naming: str = "release"         # release | short (see ARTWORK_NAMINGS)
     metadata_enabled: bool = False
     provider: str = "both"
     discogs_token: str = ""
@@ -87,6 +94,8 @@ class Settings:
                 setattr(s, k, v)
         if s.mode not in MODES:
             s.mode = "inplace"
+        if s.artwork_naming not in ARTWORK_NAMINGS:
+            s.artwork_naming = "release"
         return s
 
     def public_dict(self) -> dict:

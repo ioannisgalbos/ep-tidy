@@ -136,8 +136,8 @@ export EP_PYTHON=~/.venvs/ep-tidy/bin/python      # put this in ~/.zshrc or ~/.b
 ## Install
 
 ```sh
-git clone https://github.com/ioannisgalbos/ep-tidy.git
-cd ep-tidy
+git clone https://github.com/ioannisgalbos/tidy-ep.git
+cd tidy-ep
 ./install.sh              # installs into ~/bin
 ./install.sh ~/.local/bin # or into another directory
 ./install.sh --root "~/Music/Library"   # also set your music folder (only if no config exists yet)

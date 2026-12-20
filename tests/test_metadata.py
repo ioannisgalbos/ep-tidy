@@ -284,7 +284,7 @@ class MusicBrainzBackoffTests(Base):
         return M.Http(self.cache, opener=web, sleep=sleeper or (lambda s: None), cancelled=cancelled, **kw)
 
     def test_user_agent_format(self):
-        self.assertRegex(M.USER_AGENT, r"^tidy-ep/\S+ \( https://github\.com/ioannisgalbos/ep-tidy \)$")
+        self.assertRegex(M.USER_AGENT, r"^tidy-ep/\S+ \( https://github\.com/ioannisgalbos/tidy-ep \)$")
         w = mb_web()
         self.engine(w, provider="musicbrainz").lookup(Q)
         self.assertTrue(w.calls)

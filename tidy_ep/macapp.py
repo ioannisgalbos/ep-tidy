@@ -30,7 +30,7 @@ import sys
 import tempfile
 import zlib
 
-from . import __version__
+from . import __version__, COPYRIGHT
 
 BUNDLE_ID = "io.github.ioannisgalbos.tidy-ep"
 BUNDLED_PYTHON = "tidy-ep-python"
@@ -270,6 +270,7 @@ def build_app(dest_dir: str = "~/Applications", python: str = "", name: str = "t
         "LSMinimumSystemVersion": "10.13",
         "NSHighResolutionCapable": True,
         "LSApplicationCategoryType": "public.app-category.music",
+        "NSHumanReadableCopyright": COPYRIGHT,
     }
     with open(os.path.join(app, "Contents", "Info.plist"), "wb") as fh:
         plistlib.dump(info, fh)

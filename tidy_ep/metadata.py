@@ -27,7 +27,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from . import __version__
 
-USER_AGENT = "tidy-ep/%s ( https://github.com/ioannisgalbos/ep-tidy )" % __version__
+USER_AGENT = "tidy-ep/%s ( https://github.com/ioannisgalbos/tidy-ep )" % __version__
 MB_ROOT = "https://musicbrainz.org/ws/2"
 CAA_ROOT = "https://coverartarchive.org"
 DISCOGS_ROOT = "https://api.discogs.com"

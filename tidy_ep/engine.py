@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import core
-from .config import config_dir
+from .config import config_dir, ARTWORK_NAMINGS
 from .formats import FormatSpec, render, render_hierarchy, release_values, safe_text, initial_of
 from .metadata import MetadataEngine, MetadataOptions, Query, ReleaseInfo, info_text, INFO_MARKER
 
@@ -36,7 +36,45 @@ JUNK_NAMES = core.JUNK_NAMES
 APP_BUNDLE_EXT = (".rtfd", ".logicx", ".band", ".musiclibrary", ".photoslibrary", ".tvlibrary", ".app", ".bundle", ".component", ".vst", ".vst3")
 APP_MARKERS = {"ableton project info", "itunes library.itl", "itunes music library.xml", "music library.musiclibrary", "media.localized"}
 PROJECT_EXT = (".als", ".flp", ".ptx", ".cpr", ".rpp", ".logic", ".song", ".bwproject", ".aup3", ".reason")
-RESERVED_RE = re.compile(r"^(cover\.(jpg|jpeg|png|gif)|artwork-\d\d\.(jpg|jpeg|png|gif))$", re.I)
+# images a release may keep (also the ones tidy-ep renames as artwork)
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
+INFO_EXT = ".txt"
+
+
+def artwork_name(naming: str, rname: str, role: str, ext: str = "", n: int = 0, suffix: str = "") -> str:
+    """File name for an image or the release info file inside a release folder.
+
+    role: 'front' (the cover), 'back', 'other' (a scan with a descriptive suffix such as 'side a',
+    or a generic one numbered n), 'extra' (downloaded artwork number n) or 'info' (the info .txt).
+      naming 'release': '<release> front.jpg', '<release> back.jpg', '<release> side a.jpg',
+                        '<release> 02.jpg', '<release> info.txt'
+      naming 'short':   'cover.jpg', 'back.jpg', 'side a.jpg', 'artwork-02.jpg', 'info.txt'
+    """
+    if role == "info":
+        ext = INFO_EXT
+    fixed = {"front": ("front", "cover"), "back": ("back", "back"), "info": ("info", "info")}.get(role)
+    if naming == "short":
+        base = fixed[1] if fixed else (suffix if role == "other" and suffix else "artwork-%02d" % n)
+        return base + ext
+    base = fixed[0] if fixed else (suffix if role == "other" and suffix else "%02d" % n)
+    return "%s %s%s" % (rname, base, ext)
+
+
+def image_role(stem: str, folder_name: Optional[str]) -> Tuple[str, str]:
+    """('back', '') for a back cover, ('other', 'side a') for a described scan, ('other', '') for a generic one.
+
+    The front cover is chosen separately (core.pick_cover); words that only say 'this is artwork'
+    (cover, front, artwork) are dropped, so 'cover back' is just the back and 'artwork-02' is generic."""
+    suf = core.extra_suffix(stem, folder_name or "")
+    words = [w for w in suf.split() if w not in ("cover", "front", "artwork")]
+    suf = " ".join(words)
+    return ("back", "") if suf == "back" else ("other", suf)
+
+
+def is_essential(path: str) -> bool:
+    """Audio, an image or a .txt (release info) file: what 'keep only essential files' keeps."""
+    ext = os.path.splitext(path)[1].lower()
+    return ext in core.AUDIO_EXT or ext in IMAGE_EXT or ext == INFO_EXT
 
 
 @dataclass
@@ -49,6 +87,8 @@ class Options:
     dry_run: bool = True
     write_tags: bool = True
     clean_junk: bool = False
+    keep_only_essential: bool = False   # remove non-audio extras (.pdf, .nfo, .cue ...): stashed, or not copied
+    artwork_naming: str = "release"     # release | short
     metadata: MetadataOptions = field(default_factory=MetadataOptions)
 
     @property
@@ -86,6 +126,8 @@ def check_options(o: Options) -> List[str]:
             dst = os.path.abspath(os.path.expanduser(o.target))
             if os.path.realpath(dst) == os.path.realpath(src):
                 probs.append("The target folder is the same as the music folder: choose 'Organise in place' instead.")
+    if o.artwork_naming not in ARTWORK_NAMINGS:
+        probs.append("Unknown artwork naming %r (use %s)." % (o.artwork_naming, " or ".join(ARTWORK_NAMINGS)))
     probs += o.formats.problems()
     return probs
 
@@ -285,6 +327,10 @@ class Organizer:
                  "%d metadata matches, %d with notes, %d failed%s" % (
                      s["changed"], "to change" if o.dry_run else "changed", s["unchanged"], s["tracks"], s["extras"],
                      s["downloads"], s["matched"], s["flagged"], s["failed"], " (cancelled)" if cancelled else ""))
+        if o.keep_only_essential:
+            self.log("removed:  %d extra file%s (not audio, release images or info .txt)%s" % (
+                s["removed"], "" if s["removed"] == 1 else "s",
+                "" if not s["removed"] else (" - left out of the copy" if o.mode == "copy" else " - in the undo stash")))
         if undo_file:
             self.log("undo log: %s   (reverse with: tidy-ep --undo last, or 'Undo last run' in the app)" % undo_file)
             self._append_runlog()
@@ -389,22 +435,33 @@ class Organizer:
             name = render(f.track_format, tv, f.lowercase) or os.path.splitext(os.path.basename(t["path"]))[0]
             planned.append(("track", t["path"], os.path.join(*(subdirs(t["path"]) + [name + t["ext"]])),
                             dict(new_artist=new_artist, title=ttitle, num=t["fn"]["num"], marker=t["marker"])))
-        # ---- extras
-        imgs = [p for p in extras if os.path.splitext(p)[1].lower() in core.IMG_EXT]
+        # ---- extras: images and the info file follow the chosen artwork naming
+        naming = o.artwork_naming if o.artwork_naming in ARTWORK_NAMINGS else "release"
+        removed: List[str] = []
+        if o.keep_only_essential:
+            removed = [p for p in extras if not is_essential(p)]
+            extras = [p for p in extras if is_essential(p)]
+        imgs = [p for p in extras if os.path.splitext(p)[1].lower() in IMAGE_EXT]
         cover = core.pick_cover(imgs, folder_name)
         has_cover = cover is not None
+        roles = {p: (("front", "") if p == cover else image_role(os.path.splitext(os.path.basename(p))[0], folder_name))
+                 for p in imgs}
+        generic = sorted((p for p in imgs if roles[p] == ("other", "")), key=lambda p: (os.path.basename(p).casefold(), p))
+        numbers = {p: i for i, p in enumerate(generic, 2)}
+        next_art = len(generic) + 2
         for p in extras:
             base = os.path.basename(p)
             ext = os.path.splitext(p)[1].lower().replace(".jpeg", ".jpg")
-            if p == cover:
-                fname = "cover" + ext
-            elif RESERVED_RE.match(base) or (base == "info.txt" and _is_our_info(p)):
-                fname = base
+            if p in roles:
+                role, suf = roles[p]
+                fname = artwork_name(naming, rname, role, ext, numbers.get(p, 0), suf)
+            elif ext == INFO_EXT and _is_our_info(p):
+                fname = artwork_name(naming, rname, "info")
             else:
                 suf = core.extra_suffix(os.path.splitext(base)[0], folder_name)
                 fname = rname + (" " + suf if suf else "") + ext
             planned.append(("extra", p, os.path.join(*(subdirs(p) + [fname])), None))
-        if o.mode != "copy" and not o.clean_junk:
+        if o.mode != "copy" and not (o.clean_junk or o.keep_only_essential):
             for p in junk:
                 planned.append(("junk", p, os.path.join(*(subdirs(p) + [os.path.basename(p)])), None))
 
@@ -432,38 +489,50 @@ class Organizer:
                 dst = core.resolve(dst, taken, src_inos)
             moves.append((kind, p, dst, ti, note))
 
-        # ---- downloads and info.txt
+        # ---- downloads and the info file
         downloads: List[Tuple[str, str, str]] = []   # (url, dst, what)
         info_dst, info_body = None, None
+        art_note = None
         if online and self.meta:
             mo = o.metadata
             if mo.fetch_cover or mo.extra_images:
-                cover_exists = has_cover or any(os.path.exists(os.path.join(dest_dir, "cover" + e)) for e in (".jpg", ".png", ".jpeg"))
-                want_imgs = []
-                if (mo.fetch_cover and not cover_exists) or mo.extra_images:
-                    want_imgs = self.meta.images(online)
-                n = 2
-                front_done = False
+                front_stem = os.path.splitext(artwork_name(naming, rname, "front", ".jpg"))[0]
+                cover_exists = has_cover or any(os.path.exists(os.path.join(dest_dir, b + e))
+                                                for b in (front_stem, "cover") for e in (".jpg", ".jpeg", ".png"))
+                has_art = cover_exists or bool(imgs)
+                # never pile online scans on top of artwork the release already has
+                want_front = mo.fetch_cover and not cover_exists
+                want_extra = mo.extra_images and not has_art
+                if mo.extra_images and has_art:
+                    art_note = "artwork already in the folder: no extra images downloaded"
+                want_imgs = self.meta.images(online) if (want_front or want_extra) else []
+                n = next_art
+                front_done = back_done = False
                 for url, kind in want_imgs:
                     ext = os.path.splitext(url.split("?")[0])[1].lower().replace(".jpeg", ".jpg")
                     ext = ext if ext in (".jpg", ".png", ".gif") else ".jpg"
                     if kind == "front" and not front_done:
                         front_done = True   # the front image is the cover, never an extra
-                        if mo.fetch_cover and not cover_exists:
-                            downloads.append((url, os.path.join(dest_dir, "cover" + ext), "cover"))
-                    elif mo.extra_images and n - 2 < mo.max_images:
-                        p = os.path.join(dest_dir, "artwork-%02d%s" % (n, ext))
-                        n += 1
+                        if want_front:
+                            downloads.append((url, os.path.join(dest_dir, artwork_name(naming, rname, "front", ext)), "cover"))
+                    elif want_extra and n - next_art < mo.max_images:
+                        if kind == "back" and not back_done:
+                            back_done = True
+                            p = os.path.join(dest_dir, artwork_name(naming, rname, "back", ext))
+                        else:
+                            p = os.path.join(dest_dir, artwork_name(naming, rname, "extra", ext, n))
+                            n += 1
                         if not os.path.exists(p):
                             downloads.append((url, p, "artwork"))
             if mo.write_info:
                 body = info_text(online)
-                p = os.path.join(dest_dir, "info.txt")
+                info_name = artwork_name(naming, rname, "info")
+                p = os.path.join(dest_dir, info_name)
                 planned_info = any(os.path.normcase(m[2]) == os.path.normcase(p) for m in moves)
                 if os.path.exists(p) and not _is_our_info(p):
-                    flags.append("info.txt already exists and is not from tidy-ep: left alone")
+                    flags.append("%s already exists and is not from tidy-ep: left alone" % info_name)
                 elif planned_info and not any(_is_our_info(m[1]) and m[2] == p for m in moves):
-                    flags.append("info.txt name already used: not written")
+                    flags.append("%s name already used: not written" % info_name)
                 else:
                     old = None
                     src_info = next((m[1] for m in moves if m[2] == p), p)
@@ -483,11 +552,13 @@ class Organizer:
             for kind, p, dst, ti, note in moves:
                 if kind == "track" and note is None and (o.mode == "copy" or not ti["marker"] or changes or p != dst):
                     need_tags.append((dst, ti))
-        junk_todo = junk if (o.clean_junk and o.mode != "copy") else []
-        changed = bool(file_moves or downloads or info_dst or junk_todo or need_tags)
+        junk_todo = junk if ((o.clean_junk or o.keep_only_essential) and o.mode != "copy") else []
+        removed_todo = removed if o.mode != "copy" else []   # copy mode: simply not copied
+        changed = bool(file_moves or downloads or info_dst or junk_todo or removed_todo or need_tags)
         rel_dest = os.path.relpath(dest_dir, root)
         self.previews.append(dict(source=rd or "loose", dest=dest_dir, files=[(m[1], m[2]) for m in moves],
-                                  downloads=[d[1] for d in downloads], info=info_dst, changes=changes))
+                                  downloads=[d[1] for d in downloads], info=info_dst, changes=changes,
+                                  removed=list(removed)))
         if not changed:
             self.stats["unchanged"] += 1
             return
@@ -495,6 +566,7 @@ class Organizer:
         self.stats["tracks"] += sum(1 for m in file_moves if m[0] == "track")
         self.stats["extras"] += sum(1 for m in file_moves if m[0] == "extra")
         self.stats["downloads"] += len(downloads)
+        self.stats["removed"] += len(removed)
         srclabel = os.path.relpath(rd, src_root) if rd else "loose: " + ", ".join(os.path.basename(t["path"]) for t in tracks)
         self.log("")
         self.log("[%d/%d] %s" % (idx, total, srclabel))
@@ -511,9 +583,15 @@ class Organizer:
         for url, dst, what in downloads:
             self.log("     + %-43s (%s from %s)" % (os.path.basename(dst), what, "Discogs" if online.source == "discogs" else "Cover Art Archive"))
         if info_dst:
-            self.log("     + info.txt%s" % ("" if not os.path.exists(info_dst) else " (updated)"))
+            self.log("     + %s%s" % (os.path.basename(info_dst), "" if not os.path.exists(info_dst) else " (updated)"))
+        if art_note:
+            self.log("     " + art_note)
         for j in junk_todo:
             self.log("     %-45s -> (moved to the undo stash)" % os.path.basename(j))
+        for j in removed:
+            sp = os.path.relpath(j, rd) if rd else os.path.basename(j)
+            self.log("     %-45s -> %s" % (sp[:45], "(removed: not copied, original untouched)" if o.mode == "copy"
+                                           else "(removed: moved to the undo stash)"))
         if online:
             src_name = "Discogs" if online.source == "discogs" else "MusicBrainz"
             self.log("     metadata: %s match %.0f%% (%s)%s" % (src_name, online.score * 100, online.url,
@@ -528,8 +606,8 @@ class Organizer:
             return
 
         # ---- apply
-        for j in junk_todo:
-            self._stash_junk(j)
+        for j in junk_todo + removed_todo:
+            self._stash_junk(j)   # never deleted: 'Undo last run' puts them back
         self._ensure_dir(dest_dir)
         if o.mode == "copy":
             for kind, p, dst, ti, note in file_moves:

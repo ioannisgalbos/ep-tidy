@@ -55,7 +55,7 @@ class InPlaceTests(Base):
         expect = [
             "Moonfield/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/A1 - The Velvet Owls feat. June Ray - Lantern.mp3",
             "Moonfield/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/B1 - The Velvet Owls - Midnight Harbour.mp3",
-            "Moonfield/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/cover.jpg",
+            "Moonfield/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019 front.jpg",
             "Moonfield/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/.DS_Store",
             "unknown label/Copper Lanterns - Hollow Pines/01 - Copper Lanterns - Hollow Pines.mp3",
             "Northgate/VA - Winter Sessions 9 [Northgate NG100] 2008/CD1/1-01 - Artist1 - Tune.mp3",
@@ -97,7 +97,7 @@ class InPlaceTests(Base):
 
     def test_flat(self):
         self.run_org(formats=FormatSpec.from_preset("flat"))
-        self.assertIn("The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/cover.jpg", listing(self.lib))
+        self.assertIn("The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019 front.jpg", listing(self.lib))
 
     def test_skip_list(self):
         self.run_org()
@@ -124,7 +124,7 @@ class InPlaceTests(Base):
         shutil.copytree(os.path.join(self.lib, "Jazz", "The Velvet Owls - Midnight Harbour (Moonfield 12) VINYL 2019"), dup)
         self.run_org()
         after = listing(self.lib)
-        self.assertIn("Moonfield/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019 (2)/cover.jpg", after)
+        self.assertIn("Moonfield/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019 (2)/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019 front.jpg", after)
         self.assertEqual(sum(1 for f in after if f.endswith(".mp3")), 10)   # 8 + the 2 copied tracks, none lost
         self.assertEqual(self.run_org().stats["changed"], 0, self.out)
 
@@ -151,7 +151,7 @@ class InPlaceTests(Base):
             res = self.run_org()
         self.assertEqual(res.stats["failed"], 1)
         self.assertIn("FAILED", self.out)
-        self.assertIn("Moonfield/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/cover.jpg", listing(self.lib))
+        self.assertIn("Moonfield/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019 front.jpg", listing(self.lib))
 
 
 class TargetTests(Base):
@@ -220,6 +220,13 @@ class CancelProgressTests(Base):
 
 
 class MetadataIntegrationTests(Base):
+    """Online metadata with the short player names (cover.jpg, info.txt); release names: ReleaseNamingMetadataTests."""
+    naming = "short"
+
+    def run_org(self, dry=False, http=None, **kw):
+        kw.setdefault("artwork_naming", self.naming)
+        return super().run_org(dry=dry, http=http, **kw)
+
     def web(self):
         w = mb_web()
         # Copper Lanterns - Hollow Pines: found online with label / catno / year / genre
@@ -292,7 +299,7 @@ class MetadataIntegrationTests(Base):
         self.run_org(http=self.http(w), metadata=self.meta(extra_images=True))
         rel = os.path.join(self.lib, "Fernwood", "Copper Lanterns - Hollow Pines [Fernwood FW004] 2008")
         self.assertTrue(os.path.exists(os.path.join(rel, "cover.jpg")))
-        self.assertTrue(os.path.exists(os.path.join(rel, "artwork-02.jpg")))
+        self.assertTrue(os.path.exists(os.path.join(rel, "back.jpg")), "the online back cover is named like one")
         self.assertEqual(self.run_org(http=self.http(self.web()), metadata=self.meta(extra_images=True)).stats["changed"], 0, self.out)
 
     def test_network_failure_does_not_stop_the_run(self):

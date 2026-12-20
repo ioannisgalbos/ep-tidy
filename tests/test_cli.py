@@ -159,6 +159,75 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(os.readlink(os.path.join(helpers.ROOT, "ep-tidy")), "ep-import")
 
 
+class PolishCliTests(EnvMixin, unittest.TestCase):
+    """--artwork-naming, --keep-only-essential / --remove-extras, the About copyright and the tidy-ep URLs."""
+
+    def parse(self, *args):
+        return cli.settings_from_args(cli.build_parser().parse_args(list(args)), cfg.Settings())
+
+    def test_artwork_naming_flag(self):
+        self.assertEqual(self.parse().artwork_naming, "release")
+        self.assertEqual(self.parse("--artwork-naming", "short").artwork_naming, "short")
+        self.assertEqual(self.parse("--artwork-naming", "release").artwork_naming, "release")
+        rc, out = self.run_cli("--artwork-naming", "cover")
+        self.assertEqual(rc, 2)
+        o = cli.options_from_settings(self.parse("--artwork-naming", "short"), True)
+        self.assertEqual(o.artwork_naming, "short")
+
+    def test_keep_only_essential_flags(self):
+        self.assertFalse(self.parse().keep_only_essential)
+        self.assertTrue(self.parse("--keep-only-essential").keep_only_essential)
+        self.assertTrue(self.parse("--remove-extras").keep_only_essential)
+        s = cfg.Settings(keep_only_essential=True)
+        a = cli.build_parser().parse_args(["--keep-extras"])
+        self.assertFalse(cli.settings_from_args(a, s).keep_only_essential)
+        self.assertTrue(cli.options_from_settings(self.parse("--remove-extras"), True).keep_only_essential)
+
+    @unittest.skipUnless(helpers.have_ffmpeg(), "needs ffmpeg")
+    def test_cli_dry_run_with_new_options(self):
+        lib, src = helpers.ep_library(self.tmp)
+        before = listing(lib)
+        rc, out = self.run_cli(lib, "--dry-run", "--keep-only-essential", "--artwork-naming", "short")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("-> cover.jpg", out)
+        self.assertIn("(removed: moved to the undo stash)", out)
+        self.assertEqual(listing(lib), before)
+
+    def test_saved_settings_round_trip(self):
+        empty = os.path.join(self.tmp, "empty")
+        os.makedirs(empty)
+        rc, out = self.run_cli(empty, "--artwork-naming", "short", "--remove-extras", "--save", "--dry-run")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.run_cli("--show-config")
+        self.assertIn('"artwork_naming": "short"', out)
+        self.assertIn('"keep_only_essential": true', out)
+        s = cfg.load()
+        self.assertEqual((s.artwork_naming, s.keep_only_essential), ("short", True))
+
+    def test_info_plist_copyright(self):
+        app = macapp.build_app(os.path.join(self.tmp, "Applications"), python="/opt/venv/bin/python")
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as fh:
+            info = plistlib.load(fh)
+        self.assertEqual(info["NSHumanReadableCopyright"], "Copyright \u00a9 2026 Ioannis Galbos")
+
+    def test_repo_urls_point_to_tidy_ep(self):
+        import tidy_ep
+        from tidy_ep import metadata
+        self.assertEqual(tidy_ep.HOMEPAGE, "https://github.com/ioannisgalbos/tidy-ep")
+        self.assertIn("https://github.com/ioannisgalbos/tidy-ep", metadata.USER_AGENT)
+        for rel in ("README.md", "install.sh", "pyproject.toml", "tidy_ep/metadata.py", "tidy_ep/macapp.py",
+                    "docs/ep-tidy-classic.md"):
+            with open(os.path.join(helpers.ROOT, rel), encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertNotIn("ioannisgalbos/ep-tidy", text, rel)
+        with open(os.path.join(helpers.ROOT, "install.sh")) as fh:
+            self.assertIn('REPO_URL=${TIDY_EP_REPO:-"https://github.com/ioannisgalbos/tidy-ep"}', fh.read())
+        with open(os.path.join(helpers.ROOT, "README.md")) as fh:
+            readme = fh.read()
+        self.assertIn("https://raw.githubusercontent.com/ioannisgalbos/tidy-ep/main/install.sh", readme)
+        self.assertIn("ep-tidy", readme, "the legacy ep-tidy / ep-import command notes stay")
+
+
 if __name__ == "__main__":
     unittest.main()
 

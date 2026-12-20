@@ -19,7 +19,7 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/ioannisgalbos/ep-tidy"
+Homepage = "https://github.com/ioannisgalbos/tidy-ep"
 
 [project.scripts]
 tidy-ep = "tidy_ep.cli:main"

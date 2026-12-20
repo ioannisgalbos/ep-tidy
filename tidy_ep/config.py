@@ -1,0 +1,122 @@
+"""User settings for tidy-ep (shared by the GUI and the command line).
+
+Stored in ~/.config/tidy-ep/config.json (or $TIDY_EP_CONFIG_DIR/config.json). The file is
+created with permissions 0600 because it may hold your Discogs token.
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field, asdict
+from typing import List
+
+from .formats import FormatSpec, PRESETS, parse_hierarchy, hierarchy_text, DEFAULT_RELEASE_FORMAT, DEFAULT_TRACK_FORMAT
+from .metadata import MetadataOptions, DEFAULT_TAG_FIELDS, TAG_FIELDS, PROVIDERS
+
+DEFAULT_SKIP = ["_INBOX", "_processed"]
+MODES = {"inplace": "Organise in place (inside the music folder itself)",
+         "copy": "Copy into a target folder (originals untouched)",
+         "move": "Move into a target folder"}
+
+
+def config_dir() -> str:
+    return os.path.abspath(os.path.expanduser(os.environ.get("TIDY_EP_CONFIG_DIR") or "~/.config/tidy-ep"))
+
+
+def config_path() -> str:
+    return os.path.join(config_dir(), "config.json")
+
+
+@dataclass
+class Settings:
+    source: str = "~/Music"
+    target: str = ""
+    mode: str = "inplace"
+    skip: List[str] = field(default_factory=lambda: list(DEFAULT_SKIP))
+    preset: str = "label"
+    hierarchy: str = "<label>"
+    release_format: str = DEFAULT_RELEASE_FORMAT
+    track_format: str = DEFAULT_TRACK_FORMAT
+    lowercase: bool = False
+    write_tags: bool = True
+    clean_junk: bool = False
+    metadata_enabled: bool = False
+    provider: str = "both"
+    discogs_token: str = ""
+    fetch_tags: bool = True
+    tag_fields: List[str] = field(default_factory=lambda: list(DEFAULT_TAG_FIELDS))
+    overwrite_tags: bool = False
+    fetch_cover: bool = True
+    extra_images: bool = False
+    write_info: bool = True
+
+    # -------------------------------------------------------------- conversion
+    def formats(self) -> FormatSpec:
+        return FormatSpec(parse_hierarchy(self.hierarchy), self.release_format, self.track_format, self.lowercase)
+
+    def metadata(self) -> MetadataOptions:
+        token = self.discogs_token or os.environ.get("DISCOGS_TOKEN", "")
+        return MetadataOptions(enabled=self.metadata_enabled, provider=self.provider if self.provider in PROVIDERS else "both",
+                               discogs_token=token, fetch_tags=self.fetch_tags,
+                               tag_fields=tuple(f for f in self.tag_fields if f in TAG_FIELDS),
+                               overwrite_tags=self.overwrite_tags, fetch_cover=self.fetch_cover,
+                               extra_images=self.extra_images, write_info=self.write_info)
+
+    def apply_preset(self, key: str) -> None:
+        p = PRESETS[key]
+        self.preset = key
+        self.hierarchy = hierarchy_text(list(p.hierarchy))
+        self.release_format = p.release_format
+        self.track_format = p.track_format
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Settings":
+        s = cls()
+        for k, v in (d or {}).items():
+            if hasattr(s, k) and not k.startswith("_"):
+                default = getattr(s, k)
+                if isinstance(default, bool):
+                    v = bool(v)
+                elif isinstance(default, list):
+                    v = [str(x) for x in v] if isinstance(v, (list, tuple)) else [x.strip() for x in str(v).split(",") if x.strip()]
+                elif isinstance(default, str):
+                    v = "" if v is None else str(v)
+                setattr(s, k, v)
+        if s.mode not in MODES:
+            s.mode = "inplace"
+        return s
+
+    def public_dict(self) -> dict:
+        """For --show-config: the token is masked."""
+        d = self.to_dict()
+        if d.get("discogs_token"):
+            d["discogs_token"] = "*** (set)"
+        return d
+
+
+def load(path: str = "") -> Settings:
+    path = path or config_path()
+    try:
+        with open(path) as fh:
+            return Settings.from_dict(json.load(fh))
+    except FileNotFoundError:
+        return Settings()
+    except (OSError, ValueError):
+        return Settings()
+
+
+def save(s: Settings, path: str = "") -> str:
+    """Write the settings atomically with 0600 permissions."""
+    path = path or config_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(s.to_dict(), fh, indent=2, ensure_ascii=False)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    os.chmod(path, 0o600)
+    return path

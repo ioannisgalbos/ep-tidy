@@ -222,5 +222,133 @@ class WindowSmokeTests(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class PaletteTests(unittest.TestCase):
+    """Dark / Light Mode colours: palette choice and contrast, no display needed."""
+
+    def setUp(self):
+        from tidy_ep import gui
+        if gui.tk is None:
+            self.skipTest("tkinter not available")
+        self.gui = gui
+
+    def lum(self, c):
+        return self.gui.luminance(self.gui.parse_hex(c))
+
+    def test_palette_selection(self):
+        g = self.gui
+        self.assertEqual(g.palette_for("dark"), g.PALETTES["dark"])
+        self.assertEqual(g.palette_for("light"), g.PALETTES["light"])
+        self.assertEqual(g.palette_for("anything else"), g.PALETTES["light"])
+        self.assertIsNot(g.palette_for("dark"), g.PALETTES["dark"])   # a copy, safe to edit
+        self.assertEqual(set(g.PALETTES["dark"]), set(g.PALETTES["light"]))
+
+    def test_dark_detection_by_luminance(self):
+        g = self.gui
+        self.assertTrue(g.is_dark_color(g.parse_hex("#2c2c2e")))      # macOS Dark Mode window
+        self.assertTrue(g.is_dark_color(g.parse_hex("#1e1e1e")))
+        self.assertFalse(g.is_dark_color(g.parse_hex("#ececec")))     # macOS Light Mode window
+        self.assertFalse(g.is_dark_color(g.parse_hex("#ffffff")))
+        self.assertEqual(g.parse_hex("#fff"), (1.0, 1.0, 1.0))
+
+    def test_dark_palette_is_bright_on_dark(self):
+        p = self.gui.PALETTES["dark"]
+        for bg, fg in self.gui.SURFACE_PAIRS:
+            if bg != "select_bg":
+                self.assertLess(self.lum(p[bg]), 0.2, bg)
+            self.assertGreater(self.lum(p[fg]), 0.3, fg)
+
+    def test_light_palette_is_dark_on_light(self):
+        p = self.gui.PALETTES["light"]
+        for bg, fg in self.gui.SURFACE_PAIRS:
+            if bg in ("select_bg", "sel_bg"):   # blue highlights keep white text in both modes
+                continue
+            self.assertGreater(self.lum(p[bg]), 0.6, bg)
+            self.assertLess(self.lum(p[fg]), 0.3, fg)
+
+    def test_contrast_is_readable_in_both(self):
+        for name, p in self.gui.PALETTES.items():
+            for bg, fg in self.gui.SURFACE_PAIRS:
+                self.assertGreaterEqual(self.gui.contrast_ratio(p[bg], p[fg]), 4.5, "%s: %s on %s" % (name, fg, bg))
+
+    def test_selected_chip_stands_out(self):
+        for name, p in self.gui.PALETTES.items():
+            self.assertGreaterEqual(self.gui.contrast_ratio(p["sel_bg"], p["chip_bg"]), 1.4, name)
+
+    def test_every_surface_has_bg_and_fg(self):
+        for name, p in self.gui.PALETTES.items():
+            for bg, fg in self.gui.SURFACE_PAIRS:
+                self.assertRegex(p[bg], r"^#[0-9a-fA-F]{6}$", "%s %s" % (name, bg))
+                self.assertRegex(p[fg], r"^#[0-9a-fA-F]{6}$", "%s %s" % (name, fg))
+
+    def test_no_hardcoded_colours_left_in_widgets(self):
+        import inspect
+        src = inspect.getsource(self.gui)
+        body = src[src.index("class ChipEditor"):]
+        bad = [l for l in body.splitlines() if "#" in l and ("foreground=" in l or "background=" in l)]
+        self.assertEqual(bad, [])
+
+
+def _force_theme(style, dark):
+    style.theme_use("clam")
+    bg, fg = ("#2c2c2e", "#ffffff") if dark else ("#ececec", "#000000")
+    style.configure(".", background=bg, foreground=fg)
+    style.configure("TLabel", background=bg, foreground=fg)
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") and _tk_ok(), "needs tkinter and a display (e.g. xvfb-run)")
+class WindowColourTests(unittest.TestCase):
+    def _build(self, dark):
+        import tkinter as tk
+        from tkinter import ttk
+        from tidy_ep import gui
+        root = tk.Tk()
+        _force_theme(ttk.Style(root), dark)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        app = gui.App(root, AppController(cfg.Settings(source=tmp), conf_path=os.path.join(tmp, "c.json"), conf_dir=tmp))
+        root.update()
+        return root, app
+
+    def _check(self, dark):
+        from tidy_ep import gui
+        root, app = self._build(dark)
+        try:
+            name = "dark" if dark else "light"
+            self.assertEqual(app.theme, name)
+            p = gui.PALETTES[name]
+            for t, kind in ((app.t_before, "before"), (app.t_after, "after"), (app.t_log, "log")):
+                self.assertEqual(str(t.cget("background")), p[kind + "_bg"])
+                self.assertEqual(str(t.cget("foreground")), p[kind + "_fg"])
+            st = __import__("tkinter").ttk.Style(root)
+            self.assertEqual(st.lookup("Muted.TLabel", "foreground"), p["muted"])
+            self.assertEqual(st.lookup("Warn.TLabel", "foreground"), p["warn"])
+            ed = app.editors["release"]
+            ed._click(0, type("E", (), {"state": 0})())
+            chips = [w for w in ed.chips.winfo_children() if w.winfo_class() == "Label"]
+            self.assertTrue(chips)
+            bgs = set()
+            for w in chips:
+                bg, fg = str(w.cget("background")), str(w.cget("foreground"))
+                self.assertIn(bg, (p["chip_bg"], p["sep_bg"], p["sel_bg"]))
+                self.assertIn(fg, (p["chip_fg"], p["sep_fg"], p["sel_fg"]))
+                self.assertGreaterEqual(gui.contrast_ratio(bg, fg), 4.5)
+                bgs.add(bg)
+            self.assertIn(p["sel_bg"], bgs)
+            app.show_help()
+            root.update()
+            tops = [w for w in root.winfo_children() if w.winfo_class() == "Toplevel"]
+            texts = [w for t in tops for w in t.winfo_children() if w.winfo_class() == "Text"]
+            self.assertEqual(str(texts[0].cget("background")), p["help_bg"])
+            self.assertEqual(str(texts[0].cget("foreground")), p["help_fg"])
+        finally:
+            root.destroy()
+
+    def test_dark_window_colours(self):
+        self._check(True)
+
+    def test_light_window_colours(self):
+        self._check(False)
+
+
 if __name__ == "__main__":
     unittest.main()

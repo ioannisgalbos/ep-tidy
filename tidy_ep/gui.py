@@ -638,12 +638,21 @@ def main(argv=None) -> int:
         print("tidy-ep: this Python has no tkinter. On macOS: brew install python-tk  (or use the python.org installer),\n"
               "then run ./install.sh again. The command line works without it: tidy-ep --help", file=sys.stderr)
         return 1
+    from . import macos_identity
+    # macOS: rename the bundle before Tk/AppKit builds the menu bar, otherwise it says "Python"
+    macos_identity.set_bundle_name()
     try:
-        root = tk.Tk()
+        root = tk.Tk(baseName=macos_identity.APP_NAME, className=macos_identity.APP_NAME)
     except tk.TclError as e:
         print("tidy-ep: cannot open a window (%s). The command line works without one: tidy-ep --help" % e, file=sys.stderr)
         return 1
     App(root, AppController())
+    # macOS: bold app menu "tidy-ep" + vinyl icon in the Dock (no-op elsewhere)
+    macos_identity.apply_after_tk(root)
+    try:
+        root.after(300, lambda: macos_identity.apply_after_tk(None))   # in case Tk rebuilds its menu late
+    except tk.TclError:
+        pass
     root.mainloop()
     return 0
 

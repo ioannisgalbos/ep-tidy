@@ -1,5 +1,5 @@
 """Command line, settings file and macOS app bundle."""
-import io, json, os, plistlib, shutil, stat, tempfile, unittest
+import io, json, os, plistlib, shutil, stat, subprocess, sys, tempfile, unittest
 from contextlib import redirect_stdout, redirect_stderr
 from unittest import mock
 
@@ -161,3 +161,57 @@ class LauncherTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MacAppBundledPythonTests(EnvMixin, unittest.TestCase):
+    """tidy-ep.app runs its own copy of the Python binary so macOS shows 'tidy-ep' in the menu bar."""
+
+    def _launcher(self, app):
+        with open(os.path.join(app, "Contents", "MacOS", "tidy-ep")) as fh:
+            return fh.read()
+
+    def test_real_binary_is_copied_and_launched_from_the_bundle(self):
+        app = macapp.build_app(os.path.join(self.tmp, "Applications"), python=sys.executable)
+        bundled = os.path.join(app, "Contents", "MacOS", "tidy-ep-python")
+        self.assertTrue(os.path.isfile(bundled))
+        self.assertTrue(os.access(bundled, os.X_OK))
+        self.assertFalse(os.path.islink(bundled))
+        with open(os.path.realpath(sys.executable), "rb") as a, open(bundled, "rb") as b:
+            self.assertEqual(a.read(), b.read())      # byte-for-byte copy keeps the code signature
+        text = self._launcher(app)
+        self.assertIn('exec "$DIR/tidy-ep-python" -m tidy_ep.gui "$@"', text)
+        self.assertIn("PYTHONPATH=", text)
+        self.assertIn("export PYTHONPATH", text)
+        # the bundled interpreter finds tidy_ep through the launcher's environment
+        probe = os.path.join(app, "Contents", "MacOS", "probe")
+        with open(probe, "w") as fh:
+            fh.write(text.replace("-m tidy_ep.gui", '-c "import tidy_ep, sys; print(tidy_ep.__file__)"'))
+        env = dict(os.environ, HOME=self.tmp)
+        env.pop("PYTHONPATH", None)
+        res = subprocess.run(["sh", probe], capture_output=True, text=True, env=env, cwd=self.tmp)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("tidy_ep", res.stdout)
+
+    def test_venv_python_sets_virtual_env_and_site_packages(self):
+        venv = os.path.join(self.tmp, "venv")
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", venv], check=True, capture_output=True)
+        py = os.path.join(venv, "bin", "python")
+        app = macapp.build_app(os.path.join(self.tmp, "Applications"), python=py)
+        text = self._launcher(app)
+        self.assertIn("export VIRTUAL_ENV=%s" % venv, text)
+        sp = [p for p in macapp.site_packages(py) if p.startswith(venv) and p.endswith("site-packages")]
+        self.assertTrue(sp, macapp.site_packages(py))
+        self.assertIn(sp[0], text)
+        self.assertTrue(os.path.isfile(os.path.join(app, "Contents", "MacOS", "tidy-ep-python")))
+
+    def test_missing_python_falls_back(self):
+        missing = os.path.join(self.tmp, "nowhere", "bin", "python")
+        app = macapp.build_app(os.path.join(self.tmp, "Applications"), python=missing)
+        self.assertFalse(os.path.exists(os.path.join(app, "Contents", "MacOS", "tidy-ep-python")))
+        self.assertIn('exec "%s" -m tidy_ep.gui "$@"' % missing, self._launcher(app))
+
+    def test_rebuild_replaces_bundled_binary(self):
+        d = os.path.join(self.tmp, "Applications")
+        macapp.build_app(d, python=sys.executable)
+        app = macapp.build_app(d, python=os.path.join(self.tmp, "missing-python"))
+        self.assertFalse(os.path.exists(os.path.join(app, "Contents", "MacOS", "tidy-ep-python")))

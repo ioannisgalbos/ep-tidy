@@ -665,40 +665,129 @@ class AboutDialogTests(unittest.TestCase):
         tops = [w for w in root.winfo_children() if w.winfo_class() == "Toplevel"]
         self.assertEqual(len(tops), 1)
         tops[0].destroy()
-        self.assertIsNone(app.menubar, "no extra menubar outside macOS")
+        self.assertIsNone(app._macos_menubar, "no extra menubar outside macOS")
 
     def _about_windows(self, root):
         return [w for w in root.winfo_children() if w.winfo_class() == "Toplevel" and w.winfo_exists()]
 
-    def test_macos_menu_wiring(self):
+    def _macos(self):
         root, app = self._build(False)
         app._setup_macos_menu()
         root.update()
-        # Aqua Tk calls tkAboutDialog for "tidy-ep > About tidy-ep"
+        return root, app
+
+    @staticmethod
+    def _labels(menu):
+        end = menu.index("end")
+        return [(menu.type(i), menu.entrycget(i, "label") if menu.type(i) != "separator" else "-")
+                for i in range(0, (end if end is not None else -1) + 1)]
+
+    def _entry(self, menu, label):
+        for i, (kind, l) in enumerate(self._labels(menu)):
+            if l == label:
+                return i
+        self.fail("%r not in %r" % (label, self._labels(menu)))
+
+    def test_macos_menu_wiring(self):
+        root, app = self._macos()
+        mb = app._macos_menubar
+        self.assertIsNotNone(mb)
+        self.assertEqual(str(root.cget("menu")), str(mb))
+        # apple, File, Edit, Window, Help - in that order, with the names Aqua Tk looks for
+        cascades = [(mb.entrycget(i, "menu"), mb.entrycget(i, "label")) for i in range(mb.index("end") + 1)]
+        self.assertEqual([m.rsplit(".", 1)[1] for m, l in cascades], ["apple", "file", "edit", "window", "help"])
+        self.assertEqual([l for m, l in cascades][1:], ["File", "Edit", "Window", "Help"])
+        m = app._macos_menus
+        self.assertEqual(str(m["window"]), str(mb) + ".window")
+        self.assertEqual(str(m["help"]), str(mb) + ".help")
+        self.assertEqual(self._labels(m["apple"]), [("command", "About tidy-ep")])
+        self.assertEqual([l for k, l in self._labels(m["file"])],
+                         ["Choose Music Folder\u2026", "Choose Target Folder\u2026", "-", "Preview (Dry Run)",
+                          "Organise Now", "Undo Last Run", "-", "Close Window"])
+        self.assertEqual(m["file"].entrycget(self._entry(m["file"], "Close Window"), "accelerator"), "Command-W")
+        self.assertEqual([l for k, l in self._labels(m["edit"])], ["Cut", "Copy", "Paste", "-", "Select All"])
+        self.assertEqual([m["edit"].entrycget(i, "accelerator") for i in (0, 1, 2, 4)],
+                         ["Command-X", "Command-C", "Command-V", "Command-A"])
+        self.assertEqual([l for k, l in self._labels(m["help"])], ["How tidy-ep Works", "tidy-ep on GitHub"])
+        # Aqua Tk calls tkAboutDialog for "tidy-ep > About tidy-ep"; the apple item does the same
         root.tk.call("tkAboutDialog")
         root.update()
         tops = self._about_windows(root)
-        self.assertEqual(len(tops), 1)
-        self.assertEqual(tops[0].title(), "About tidy-ep")
+        self.assertEqual([w.title() for w in tops], ["About tidy-ep"])
         tops[0].destroy()
-        # and the "apple" menu on the menubar holds an About item wired to show_about
-        self.assertEqual(str(root.cget("menu")), str(app.menubar))
-        self.assertEqual(str(app.apple_menu), str(app.menubar) + ".apple")
-        self.assertEqual(app.menubar.entrycget("end", "menu"), str(app.apple_menu))
-        self.assertEqual(app.apple_menu.entrycget(0, "label"), "About tidy-ep")
-        app.apple_menu.invoke(0)
+        m["apple"].invoke(0)
         root.update()
-        tops = self._about_windows(root)
-        self.assertEqual(len(tops), 1)
-        self.assertEqual(tops[0].title(), "About tidy-ep")
+        self.assertEqual([w.title() for w in self._about_windows(root)], ["About tidy-ep"])
+
+    def test_child_windows_share_the_menubar(self):
+        root, app = self._macos()
+        about = app.show_about()
+        root.update()
+        self.assertEqual(str(about.cget("menu")), str(app._macos_menubar))
+        app._macos_menus["help"].invoke(0)   # How tidy-ep Works
+        root.update()
+        helpw = [w for w in self._about_windows(root) if w.title() == "How tidy-ep works"]
+        self.assertEqual(len(helpw), 1)
+        self.assertEqual(str(helpw[0].cget("menu")), str(app._macos_menubar))
+        # outside macOS the windows get no menubar
+        root2, app2 = self._build(False)
+        self.assertEqual(str(app2.show_about().cget("menu")), "")
+
+    def test_file_menu_commands(self):
+        from tidy_ep import gui
+        root, app = self._macos()
+        with mock.patch.object(app, "start") as start, mock.patch.object(app, "undo") as undo, \
+                mock.patch.object(app, "pick") as pick:
+            app._setup_macos_menu()   # rebuild so the commands reach the mocks
+            f = app._macos_menus["file"]
+            f.invoke(self._entry(f, "Choose Music Folder\u2026"))
+            f.invoke(self._entry(f, "Choose Target Folder\u2026"))
+            f.invoke(self._entry(f, "Preview (Dry Run)"))
+            f.invoke(self._entry(f, "Organise Now"))
+            f.invoke(self._entry(f, "Undo Last Run"))
+        self.assertEqual([c.args[0] for c in pick.call_args_list], [app.v_source, app.v_target])
+        self.assertEqual([c.args for c in start.call_args_list], [(True,), (False,)])
+        undo.assert_called_once_with()
+        with mock.patch.object(gui.webbrowser, "open") as op:
+            h = app._macos_menus["help"]
+            h.invoke(self._entry(h, "tidy-ep on GitHub"))
+        op.assert_called_once_with("https://github.com/ioannisgalbos/tidy-ep")
+
+    def test_close_window_closes_the_focused_window(self):
+        root, app = self._macos()
+        w = app.show_about()
+        root.update()
+        with mock.patch.object(app, "_focused_toplevel", return_value=w), mock.patch.object(app, "close") as close:
+            app.close_focused_window()
+            root.update()
+        self.assertFalse(w.winfo_exists())
+        close.assert_not_called()
+        with mock.patch.object(app, "_focused_toplevel", return_value=root), mock.patch.object(app, "close") as close:
+            app.close_focused_window()
+        close.assert_called_once_with()
+
+    def test_edit_menu_sends_virtual_events_to_the_focused_field(self):
+        root, app = self._macos()
+        seen = []
+        from tkinter import ttk
+        field = ttk.Entry(root)
+        field.pack()
+        for ev in ("<<Cut>>", "<<Copy>>", "<<Paste>>", "<<SelectAll>>"):
+            field.bind(ev, lambda _e, ev=ev: seen.append(ev))
+        with mock.patch.object(root, "focus_get", return_value=field):
+            ed = app._macos_menus["edit"]
+            for label in ("Cut", "Copy", "Paste", "Select All"):
+                ed.invoke(self._entry(ed, label))
+        self.assertEqual(seen, ["<<Cut>>", "<<Copy>>", "<<Paste>>", "<<SelectAll>>"])
 
     def test_darwin_builds_the_menu(self):
         from tidy_ep import gui
-        with mock.patch.object(gui.sys, "platform", "darwin"),                 mock.patch.object(gui.App, "_setup_macos_menu", autospec=True) as setup:
+        with mock.patch.object(gui.sys, "platform", "darwin"), \
+                mock.patch.object(gui.App, "_setup_macos_menu", autospec=True) as setup:
             root, app = self._build(False)
         setup.assert_called_once_with(app)
         root2, app2 = self._build(False)
-        self.assertIsNone(app2.menubar)
+        self.assertIsNone(app2._macos_menubar)
 
     def test_close_button(self):
         root, app = self._build(True)

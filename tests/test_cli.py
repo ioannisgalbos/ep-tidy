@@ -228,6 +228,21 @@ class PolishCliTests(EnvMixin, unittest.TestCase):
         self.assertIn("ep-tidy", readme, "the legacy ep-tidy / ep-import command notes stay")
 
 
+class CreditsHtmlTests(EnvMixin, unittest.TestCase):
+    def test_credits_html_in_bundle(self):
+        app = macapp.build_app(os.path.join(self.tmp, "Applications"), python="/opt/venv/bin/python")
+        p = os.path.join(app, "Contents", "Resources", "Credits.html")
+        self.assertTrue(os.path.isfile(p))
+        with open(p, encoding="utf-8") as fh:
+            html = fh.read()
+        self.assertIn('<a href="https://github.com/ioannisgalbos/tidy-ep">', html)
+        self.assertIn("MIT License", html)
+        self.assertIn('<meta name="color-scheme" content="light dark">', html)
+        self.assertIn("-apple-system", html)
+        self.assertIn("prefers-color-scheme: dark", html)
+        self.assertIn("Built with Python, Mutagen, MediaFile, Discogs API &amp; MusicBrainz", html)
+        self.assertIn("Music collection organiser for macOS &amp; Terminal", html)
+
 if __name__ == "__main__":
     unittest.main()
 

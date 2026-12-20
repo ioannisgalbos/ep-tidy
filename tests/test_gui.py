@@ -665,12 +665,40 @@ class AboutDialogTests(unittest.TestCase):
         tops = [w for w in root.winfo_children() if w.winfo_class() == "Toplevel"]
         self.assertEqual(len(tops), 1)
         tops[0].destroy()
-        # the native "tidy-ep > About tidy-ep" menu item calls tk::mac::ShowAboutPanel
-        root.tk.call("tk::mac::ShowAboutPanel")
+        self.assertIsNone(app.menubar, "no extra menubar outside macOS")
+
+    def _about_windows(self, root):
+        return [w for w in root.winfo_children() if w.winfo_class() == "Toplevel" and w.winfo_exists()]
+
+    def test_macos_menu_wiring(self):
+        root, app = self._build(False)
+        app._setup_macos_menu()
         root.update()
-        tops = [w for w in root.winfo_children() if w.winfo_class() == "Toplevel" and w.winfo_exists()]
+        # Aqua Tk calls tkAboutDialog for "tidy-ep > About tidy-ep"
+        root.tk.call("tkAboutDialog")
+        root.update()
+        tops = self._about_windows(root)
         self.assertEqual(len(tops), 1)
         self.assertEqual(tops[0].title(), "About tidy-ep")
+        tops[0].destroy()
+        # and the "apple" menu on the menubar holds an About item wired to show_about
+        self.assertEqual(str(root.cget("menu")), str(app.menubar))
+        self.assertEqual(str(app.apple_menu), str(app.menubar) + ".apple")
+        self.assertEqual(app.menubar.entrycget("end", "menu"), str(app.apple_menu))
+        self.assertEqual(app.apple_menu.entrycget(0, "label"), "About tidy-ep")
+        app.apple_menu.invoke(0)
+        root.update()
+        tops = self._about_windows(root)
+        self.assertEqual(len(tops), 1)
+        self.assertEqual(tops[0].title(), "About tidy-ep")
+
+    def test_darwin_builds_the_menu(self):
+        from tidy_ep import gui
+        with mock.patch.object(gui.sys, "platform", "darwin"),                 mock.patch.object(gui.App, "_setup_macos_menu", autospec=True) as setup:
+            root, app = self._build(False)
+        setup.assert_called_once_with(app)
+        root2, app2 = self._build(False)
+        self.assertIsNone(app2.menubar)
 
     def test_close_button(self):
         root, app = self._build(True)

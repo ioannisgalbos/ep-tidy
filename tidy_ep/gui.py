@@ -274,10 +274,9 @@ class App:
         self.b_about = ttk.Button(head, text="About", command=self.show_about)
         self.b_about.pack(side="right", padx=(0, PAD))
         self._about = None
-        try:   # macOS: the native "tidy-ep > About tidy-ep" menu item opens our panel
-            root.createcommand("tk::mac::ShowAboutPanel", self.show_about)
-        except tk.TclError:
-            pass
+        self.menubar = None
+        if sys.platform == "darwin":
+            self._setup_macos_menu()
 
         body = ttk.Panedwindow(outer, orient="horizontal")
         body.pack(fill="both", expand=True, pady=(PAD, 0))
@@ -612,6 +611,26 @@ class App:
         t.configure(state="disabled")
         t.pack(fill="both", expand=True)
         ttk.Button(w, text="Close", command=w.destroy).pack(pady=PAD)
+
+    def _setup_macos_menu(self):
+        """Make the macOS menu item "tidy-ep > About tidy-ep" open our About panel.
+
+        Aqua Tk's built-in app menu calls Cocoa's standard About panel directly, unless the app defines
+        the tkAboutDialog command or puts a menu named "apple" on the menubar. We do both; macOS keeps
+        Services, Hide and Quit below our item. Only called on macOS, so Linux/Windows get no menubar."""
+        try:
+            self.root.createcommand("tkAboutDialog", self.show_about)
+        except tk.TclError:
+            pass
+        try:
+            menubar = tk.Menu(self.root)
+            apple_menu = tk.Menu(menubar, name="apple", tearoff=False)
+            apple_menu.add_command(label="About tidy-ep", command=self.show_about)
+            menubar.add_cascade(menu=apple_menu)
+            self.root.config(menu=menubar)
+            self.menubar, self.apple_menu = menubar, apple_menu
+        except tk.TclError:
+            pass
 
     def show_about(self):
         """The About tidy-ep panel (also the macOS menu item tidy-ep > About tidy-ep)."""

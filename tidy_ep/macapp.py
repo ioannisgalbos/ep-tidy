@@ -30,7 +30,7 @@ import sys
 import tempfile
 import zlib
 
-from . import __version__, COPYRIGHT
+from . import __version__, COPYRIGHT, HOMEPAGE, LICENSE, DESCRIPTION, CREDITS
 
 BUNDLE_ID = "io.github.ioannisgalbos.tidy-ep"
 BUNDLED_PYTHON = "tidy-ep-python"
@@ -247,6 +247,38 @@ def _env_lines(python: str, bundled: bool = False) -> str:
     return "".join(l + "\n" for l in lines)
 
 
+def credits_html() -> str:
+    """Contents/Resources/Credits.html: shown by macOS's standard About panel (light and dark)."""
+    import html
+    e = html.escape
+    return """<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<style>
+  body { font-family: -apple-system, "Helvetica Neue", Helvetica, sans-serif; font-size: 11px;
+         text-align: center; margin: 0; color: #1d1d1f; }
+  p { margin: 0 0 6px 0; }
+  .muted { color: #6e6e73; }
+  a { color: #0a58ca; text-decoration: none; }
+  @media (prefers-color-scheme: dark) {
+    body { color: #f5f5f7; }
+    .muted { color: #a1a1a6; }
+    a { color: #6cb4ff; }
+  }
+</style>
+</head>
+<body>
+<p>%s</p>
+<p><a href="%s">%s</a></p>
+<p class="muted">%s</p>
+<p class="muted">%s</p>
+</body>
+</html>
+""" % (e(DESCRIPTION), e(HOMEPAGE), e(HOMEPAGE.replace("https://", "")), e(CREDITS), e(LICENSE))
+
+
 def build_app(dest_dir: str = "~/Applications", python: str = "", name: str = "tidy-ep") -> str:
     """Create (or replace) <dest_dir>/tidy-ep.app. Returns its path."""
     dest_dir = os.path.abspath(os.path.expanduser(dest_dir))
@@ -283,6 +315,8 @@ def build_app(dest_dir: str = "~/Applications", python: str = "", name: str = "t
     png = os.path.join(res, name + ".png")
     with open(png, "wb") as fh:
         fh.write(icon_png(512))
+    with open(os.path.join(res, "Credits.html"), "w", encoding="utf-8") as fh:
+        fh.write(credits_html())
     _make_icns(png, os.path.join(res, name + ".icns"))
     return app
 

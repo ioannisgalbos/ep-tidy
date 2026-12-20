@@ -30,14 +30,126 @@ ROW_HELP = {
 ROW_TITLE = {"hierarchy": "Folders", "release": "Release folder name", "track": "Track file name"}
 
 
+# --------------------------------------------------------------------------- colours / appearance
+#
+# ttk widgets follow the system appearance, but classic tk widgets (tk.Text, tk.Label) and any colour we
+# set ourselves do not. On macOS in Dark Mode the system text colour is white, so a tk.Text with a
+# hardcoded light background ended up white-on-white, and dark grey hint text vanished on the dark
+# window. So: detect whether the window background is dark or light, pick a matching palette, and always
+# set background AND foreground together on every widget that gets a custom colour.
+
+PALETTES = {
+    "light": {
+        "window": "#ececec",          # typical background, only used for contrast checks
+        "muted": "#4d5159",           # secondary / helper text
+        "warn": "#7a4d00",            # the "large collections take time" note
+        "error": "#b00020",           # format problems
+        "before_bg": "#f6f6f6", "before_fg": "#1d1d1f",
+        "after_bg": "#eef6ee", "after_fg": "#14261a",
+        "log_bg": "#ffffff", "log_fg": "#1d1d1f",
+        "help_bg": "#ffffff", "help_fg": "#1d1d1f",
+        "select_bg": "#2b6fd6", "select_fg": "#ffffff",
+        "chip_bg": "#dde8f7", "chip_fg": "#112233",
+        "sep_bg": "#e6e6e6", "sep_fg": "#444444",
+        "sel_bg": "#2b6fd6", "sel_fg": "#ffffff",
+    },
+    "dark": {
+        "window": "#2c2c2e",
+        "muted": "#b8bcc6",
+        "warn": "#f2b84b",
+        "error": "#ff8a80",
+        "before_bg": "#1e1f22", "before_fg": "#d6d8de",
+        "after_bg": "#19261e", "after_fg": "#dcf5e4",
+        "log_bg": "#1b1c1f", "log_fg": "#e2e4ea",
+        "help_bg": "#1e1f22", "help_fg": "#e2e4ea",
+        "select_bg": "#3d6fc4", "select_fg": "#ffffff",
+        "chip_bg": "#34465f", "chip_fg": "#e6eefb",
+        "sep_bg": "#3a3a3c", "sep_fg": "#c8cbd3",
+        "sel_bg": "#1d4ed8", "sel_fg": "#ffffff",
+    },
+}
+
+# (background key, foreground key) pairs that must stay readable in both palettes
+SURFACE_PAIRS = (("window", "muted"), ("window", "warn"), ("window", "error"),
+                 ("before_bg", "before_fg"), ("after_bg", "after_fg"), ("log_bg", "log_fg"),
+                 ("help_bg", "help_fg"), ("select_bg", "select_fg"),
+                 ("chip_bg", "chip_fg"), ("sep_bg", "sep_fg"), ("sel_bg", "sel_fg"))
+
+
+def parse_hex(color: str):
+    """'#rgb' / '#rrggbb' -> (r, g, b) floats in 0..1."""
+    c = color.lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
+    return tuple(int(c[i:i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def luminance(rgb) -> float:
+    """Relative luminance (WCAG) of an (r, g, b) triple in 0..1."""
+    def lin(v):
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(v) for v in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast_ratio(a: str, b: str) -> float:
+    la, lb = sorted((luminance(parse_hex(a)), luminance(parse_hex(b))), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def is_dark_color(rgb) -> bool:
+    return luminance(rgb) < 0.35
+
+
+def macos_dark_mode():
+    """True/False from the macOS global appearance, or None when it cannot be read."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        import subprocess
+        out = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"], capture_output=True,
+                             text=True, timeout=2)
+        return "dark" in out.stdout.lower()   # the key is missing (exit 1) in Light Mode
+    except Exception:
+        return None
+
+
+def detect_theme(root) -> str:
+    """'dark' or 'light', from the actual background colour ttk draws the window with."""
+    candidates = []
+    try:
+        candidates.append(ttk.Style(root).lookup("TFrame", "background"))
+    except Exception:
+        pass
+    try:
+        candidates.append(root.cget("background"))
+    except Exception:
+        pass
+    for col in candidates:
+        if not col:
+            continue
+        try:
+            r, g, b = root.winfo_rgb(col)          # resolves names and macOS system colours
+        except Exception:
+            continue
+        return "dark" if is_dark_color((r / 65535, g / 65535, b / 65535)) else "light"
+    dark = macos_dark_mode()
+    return "dark" if dark else "light"
+
+
+def palette_for(theme: str) -> dict:
+    return dict(PALETTES["dark" if theme == "dark" else "light"])
+
+
 class ChipEditor(ttk.Frame):
     """A row of chips with move / swap / remove / add controls and a raw text field."""
 
-    def __init__(self, master, row: ChipRow, on_change):
+    def __init__(self, master, row: ChipRow, on_change, palette=None):
         super().__init__(master)
         self.row = row
         self.on_change = on_change
-        ttk.Label(self, text=ROW_HELP[row.kind], foreground="#555").grid(row=0, column=0, columnspan=2, sticky="w")
+        self.pal = palette or palette_for("light")
+        ttk.Label(self, text=ROW_HELP[row.kind], style="Muted.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
         self.chips = ttk.Frame(self)
         self.chips.grid(row=1, column=0, columnspan=2, sticky="we", pady=(2, 2))
         bar = ttk.Frame(self)
@@ -61,13 +173,13 @@ class ChipEditor(ttk.Frame):
                 menu.add_command(label="group: " + label, command=lambda t=tpl: self._do(self.row.add_group(t)))
         add["menu"] = menu
         add.grid(row=0, column=4, padx=(6, 0))
-        ttk.Label(bar, text="  click = select, shift-click two chips = Swap", foreground="#777").grid(row=0, column=5)
+        ttk.Label(bar, text="  click = select, shift-click two chips = Swap", style="Muted.TLabel").grid(row=0, column=5)
         self.var = tk.StringVar(value=row.template())
         ent = ttk.Entry(self, textvariable=self.var)
         ent.grid(row=3, column=0, columnspan=2, sticky="we", pady=(3, 0))
         ent.bind("<Return>", self._typed)
         ent.bind("<FocusOut>", self._typed)
-        self.err = ttk.Label(self, text="", foreground="#b00020")
+        self.err = ttk.Label(self, text="", style="Error.TLabel")
         self.err.grid(row=4, column=0, columnspan=2, sticky="w")
         self.columnconfigure(0, weight=1)
         self.refresh()
@@ -93,14 +205,17 @@ class ChipEditor(ttk.Frame):
         labels = self.row.labels()
         if not labels:
             ttk.Label(self.chips, text="(none: everything in one folder)" if self.row.kind == "hierarchy" else "(empty)",
-                      foreground="#777").pack(side="left")
+                      style="Muted.TLabel").pack(side="left")
         for i, lab in enumerate(labels):
             if self.row.kind == "hierarchy" and i:
                 ttk.Label(self.chips, text="/").pack(side="left")
             sel = i in self.row.selected
             tok = self.row.tokens[i]
-            style = "Sel.Chip.TLabel" if sel else ("Sep.Chip.TLabel" if tok.kind == "text" else "Chip.TLabel")
-            w = ttk.Label(self.chips, text=" %s " % lab, style=style, cursor="hand2")
+            # tk.Label (not ttk): the macOS ttk theme ignores custom chip backgrounds, tk honours bg and fg.
+            kind = "sel" if sel else ("sep" if tok.kind == "text" else "chip")
+            w = tk.Label(self.chips, text=" %s " % lab, cursor="hand2", padx=4 if kind == "sep" else 6, pady=2,
+                         relief="ridge", borderwidth=1, highlightthickness=0,
+                         background=self.pal[kind + "_bg"], foreground=self.pal[kind + "_fg"])
             w.pack(side="left", padx=1)
             w.bind("<Button-1>", lambda e, i=i: self._click(i, e))
         if self.var.get() != self.row.template():
@@ -112,6 +227,10 @@ class ChipEditor(ttk.Frame):
                       (self.b_del, bool(self.row.selected))):
             b.state(["!disabled"] if ok else ["disabled"])
 
+    def apply_palette(self, pal):
+        self.pal = pal
+        self.refresh()
+
 
 class App:
     def __init__(self, root, controller: AppController):
@@ -120,6 +239,8 @@ class App:
         s = self.c.s
         root.title("tidy-ep %s - music collection organiser" % __version__)
         root.minsize(980, 680)
+        self.theme = detect_theme(root)
+        self.pal = palette_for(self.theme)
         self._styles()
         outer = ttk.Frame(root, padding=PAD * 2)
         outer.pack(fill="both", expand=True)
@@ -127,7 +248,7 @@ class App:
         head.pack(fill="x")
         ttk.Label(head, text="tidy-ep", style="Title.TLabel").pack(side="left")
         ttk.Label(head, text="   1. pick folders  \u2192  2. choose a layout  \u2192  3. (optional) metadata  \u2192  4. Dry Run, then Organise",
-                  foreground="#444").pack(side="left")
+                  style="Muted.TLabel").pack(side="left")
         ttk.Button(head, text="How it works", command=self.show_help).pack(side="right")
 
         body = ttk.Panedwindow(outer, orient="horizontal")
@@ -164,7 +285,7 @@ class App:
         ttk.Checkbutton(tab, text="Clear out junk files (.DS_Store, Thumbs.db ...) into the undo stash", variable=self.v_junk,
                         command=self.changed).grid(row=11, column=0, sticky="w")
         ttk.Label(tab, text="Copy is the safest choice for a first try: your originals stay exactly as they are.",
-                  foreground="#555", wraplength=480).grid(row=12, column=0, columnspan=2, sticky="w", pady=(PAD * 2, 0))
+                  style="Muted.TLabel", wraplength=480).grid(row=12, column=0, columnspan=2, sticky="w", pady=(PAD * 2, 0))
         tab.columnconfigure(0, weight=1)
         for v in (self.v_source, self.v_target, self.v_skip):
             v.trace_add("write", lambda *a: self.changed())
@@ -186,11 +307,11 @@ class App:
         for kind in ("hierarchy", "release", "track"):
             lf = ttk.LabelFrame(tab, text=ROW_TITLE[kind], padding=PAD)
             lf.pack(fill="x", pady=(PAD, 0))
-            ed = ChipEditor(lf, self.c.rows[kind], self.changed)
+            ed = ChipEditor(lf, self.c.rows[kind], self.changed, self.pal)
             ed.pack(fill="x")
             self.editors[kind] = ed
         ttk.Label(tab, text="Empty fields disappear cleanly (no empty [ ] or dangling dashes). A folder level with no value "
-                            "becomes e.g. 'unknown label'.", foreground="#555", wraplength=520).pack(anchor="w", pady=(PAD, 0))
+                            "becomes e.g. 'unknown label'.", style="Muted.TLabel", wraplength=520).pack(anchor="w", pady=(PAD, 0))
 
         # ---------------------------------------------------------- 3 metadata
         tab = ttk.Frame(left, padding=PAD * 2)
@@ -215,7 +336,7 @@ class App:
         add(ttk.Button(tab, text="Get one", command=lambda: webbrowser.open("https://www.discogs.com/settings/developers")),
             row=2, column=2, sticky="w", padx=(PAD, 0))
         add(ttk.Label(tab, text="Optional. MusicBrainz works without one. The token is stored only on this Mac "
-                                "(readable by you alone).", foreground="#555", wraplength=480),
+                                "(readable by you alone).", style="Muted.TLabel", wraplength=480),
             row=3, column=0, columnspan=3, sticky="w")
         self.v_token.trace_add("write", lambda *a: self.changed())
         add(ttk.Label(tab, text="What to fetch", style="Bold.TLabel"), row=4, column=0, sticky="w", pady=(PAD * 2, 0))
@@ -245,22 +366,22 @@ class App:
         add(ttk.Label(tab, text="Matches are scored; a doubtful match is ignored rather than written. Results are cached, "
                                 "so the real run after a Dry Run does not look everything up again. Online lookups are "
                                 "limited to about one per second, which is what makes big collections slow.",
-                      foreground="#555", wraplength=480), row=11, column=0, columnspan=3, sticky="w", pady=(PAD * 2, 0))
+                      style="Muted.TLabel", wraplength=480), row=11, column=0, columnspan=3, sticky="w", pady=(PAD * 2, 0))
 
         # ---------------------------------------------------------- preview
         pf = ttk.LabelFrame(right, text="Preview (example releases)", padding=PAD)
         pf.pack(fill="both", expand=True)
         ttk.Label(pf, text="Before").pack(anchor="w")
-        self.t_before = tk.Text(pf, height=9, wrap="none", font=self.mono, relief="flat", background="#f6f6f6")
+        self.t_before = tk.Text(pf, height=9, wrap="none", font=self.mono, relief="flat", padx=4, pady=4)
         self.t_before.pack(fill="x")
         ttk.Label(pf, text="After").pack(anchor="w", pady=(PAD, 0))
-        self.t_after = tk.Text(pf, height=18, wrap="none", font=self.mono, relief="flat", background="#eef6ee")
+        self.t_after = tk.Text(pf, height=18, wrap="none", font=self.mono, relief="flat", padx=4, pady=4)
         self.t_after.pack(fill="both", expand=True)
 
         # ---------------------------------------------------------- run bar
         runf = ttk.Frame(outer)
         runf.pack(fill="x", pady=(PAD, 0))
-        ttk.Label(runf, text=LARGE_NOTE, foreground="#8a5a00", wraplength=940).pack(anchor="w")
+        ttk.Label(runf, text=LARGE_NOTE, style="Warn.TLabel", wraplength=940).pack(anchor="w")
         bar = ttk.Frame(outer)
         bar.pack(fill="x", pady=(PAD, 0))
         self.b_dry = ttk.Button(bar, text="Preview (Dry Run)", command=lambda: self.start(True), style="Accent.TButton")
@@ -281,10 +402,14 @@ class App:
         self.t_log.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
 
+        self.apply_palette()
+        self._after_ids = []
         self.c.listeners.append(self.refresh_preview)
         self.changed()
         root.protocol("WM_DELETE_WINDOW", self.close)
-        self.root.after(100, self.poll)
+        root.bind("<Destroy>", self._cancel_timers, add="+")
+        self._after_ids.append(self.root.after(100, self.poll))
+        self._after_ids.append(self.root.after(2000, self.watch_theme))
 
     # ------------------------------------------------------------------ helpers
     def _styles(self):
@@ -292,9 +417,37 @@ class App:
         self.mono = ("Menlo", 11) if sys.platform == "darwin" else ("DejaVu Sans Mono", 9)
         st.configure("Title.TLabel", font=("Helvetica", 18, "bold"))
         st.configure("Bold.TLabel", font=("Helvetica", 12, "bold"))
-        st.configure("Chip.TLabel", background="#dde8f7", foreground="#123", padding=(6, 3), relief="ridge")
-        st.configure("Sep.Chip.TLabel", background="#eeeeee", foreground="#555", padding=(4, 3), relief="ridge")
-        st.configure("Sel.Chip.TLabel", background="#2b6fd6", foreground="white", padding=(6, 3), relief="ridge")
+
+    def apply_palette(self):
+        """Colour every custom surface for the current appearance, always background AND foreground."""
+        p = self.pal
+        st = ttk.Style(self.root)
+        st.configure("Muted.TLabel", foreground=p["muted"])
+        st.configure("Warn.TLabel", foreground=p["warn"])
+        st.configure("Error.TLabel", foreground=p["error"])
+        for t, kind in ((self.t_before, "before"), (self.t_after, "after"), (self.t_log, "log")):
+            bg, fg = p[kind + "_bg"], p[kind + "_fg"]
+            t.configure(background=bg, foreground=fg, insertbackground=fg,
+                        selectbackground=p["select_bg"], selectforeground=p["select_fg"],
+                        inactiveselectbackground=p["select_bg"])
+            try:
+                # a disabled tk.Text draws its text in disabledforeground on some Tk builds
+                t.configure(disabledforeground=fg)
+            except tk.TclError:
+                pass
+        for ed in self.editors.values():
+            ed.apply_palette(p)
+
+    def watch_theme(self):
+        """Follow Light/Dark Mode switches while the window is open."""
+        try:
+            theme = detect_theme(self.root)
+            if theme != self.theme:
+                self.theme, self.pal = theme, palette_for(theme)
+                self.apply_palette()
+            self._after_ids.append(self.root.after(2000, self.watch_theme))
+        except tk.TclError:
+            pass   # window is gone
 
     def pick(self, var):
         d = filedialog.askdirectory(initialdir=os.path.expanduser(var.get() or "~"), mustexist=False)
@@ -396,7 +549,18 @@ class App:
     def show_help(self):
         w = tk.Toplevel(self.root)
         w.title("How tidy-ep works")
-        t = tk.Text(w, width=96, height=30, wrap="word", padx=12, pady=12)
+        p = self.pal
+        try:
+            w.configure(background=ttk.Style(self.root).lookup("TFrame", "background"))
+        except tk.TclError:
+            pass
+        t = tk.Text(w, width=96, height=30, wrap="word", padx=12, pady=12, relief="flat",
+                    background=p["help_bg"], foreground=p["help_fg"], insertbackground=p["help_fg"],
+                    selectbackground=p["select_bg"], selectforeground=p["select_fg"])
+        try:
+            t.configure(disabledforeground=p["help_fg"])
+        except tk.TclError:
+            pass
         t.insert("1.0", HELP_TEXT)
         t.configure(state="disabled")
         t.pack(fill="both", expand=True)
@@ -424,7 +588,20 @@ class App:
                 messagebox.showerror("tidy-ep", ev[1])
             elif kind == "undone":
                 self.v_status.set("Undo finished" if ev[1] == 0 else "Undo finished with problems - see the log")
-        self.root.after(100, self.poll)
+        try:
+            self._after_ids.append(self.root.after(100, self.poll))
+        except tk.TclError:
+            pass
+
+    def _cancel_timers(self, event):
+        if event.widget is not self.root:
+            return
+        for i in self._after_ids:
+            try:
+                self.root.after_cancel(i)
+            except tk.TclError:
+                pass
+        self._after_ids = []
 
     def close(self):
         if self.c.running and not messagebox.askyesno("Quit?", "A run is still going. Stop after the current release and quit?"):

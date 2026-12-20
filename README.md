@@ -1,61 +1,127 @@
 # tidy-ep
 
-**Organise your music collection into the folder layout and names you choose.** You get a simple
-Mac app and a terminal command, and both use the same engine.
+**Organise your music collection into the folder layout and names you choose.** tidy-ep comes as a
+simple Mac app and as a terminal command, and both use the same engine.
 
-tidy-ep (previously **ep-tidy**) reads the tags of every release in your music folder. It works out
-artist, release, label, catalogue number, year and genre, and can look up whatever is missing on
-Discogs or MusicBrainz. It then files each release where you want it, for example:
+tidy-ep (previously **ep-tidy**) reads the tags of every release in your music folder to work out the
+artist, release, label, catalogue number, year and genre. If you switch on online metadata, it can look
+up whatever is missing on Discogs or MusicBrainz. Then it files each release where you want it.
+
+- **Safe:** start with a Dry Run, which lists every change without touching anything. Every real run
+  writes an undo log, and *Undo last run* puts the files back where they were.
+- **Your layout:** pick a preset or arrange the fields yourself. You can reorder, swap, add and remove
+  them. Empty fields disappear cleanly, so you never get `[]` or a dangling ` - `.
+- **Optional online metadata:** fill in a missing label, catalogue number, year or genre, download cover
+  art, and write an `info.txt`. Both Discogs and MusicBrainz are supported, and MusicBrainz needs no account.
+- **Good with messy folders:** it handles vinyl sides (`A1`, `B2`), `feat.` artists, multi-disc releases
+  (`CD1`, `CD2`), compilations (`VA`), loose tracks, covers and scans, and macOS case-only renames.
+  Running it a second time changes nothing.
+
+> **Large collections take time.** Reading thousands of files takes minutes. Online lookups are limited
+> to about one per second, so with metadata switched on, tens of thousands of releases can take hours.
+> Always start with a Dry Run. You can cancel at any time: tidy-ep finishes the release it is on, so
+> nothing is left half-moved. On the next run, releases that are already in place are skipped quickly,
+> and earlier lookups come from the cache.
+
+---
+
+## What your library looks like afterwards
+
+Here is a messy folder of downloads:
 
 ```
-<music>/<label>/<artist> - <release> [<label catno>] <year>
-Music/Moonfield/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/
-    A1 - The Velvet Owls feat. June Ray - Lantern.flac
-    B1 - The Velvet Owls - Midnight Harbour.flac
-    cover.jpg
-    info.txt
+Music/
+├── The Velvet Owls - Midnight Harbour (Moonfield 12) VINYL 2019/
+│   ├── A1 the velvet owls - lantern (feat june ray).flac
+│   └── B1 the velvet owls - midnight harbour.flac
+├── VA_-_Winter_Sessions_9-WEB-2008/
+│   ├── CD1/01-artist_one-opening.mp3
+│   └── CD2/01-artist_two-finale.mp3
+├── Kite Parade - Slow Signals [Fernwood FRN-07] 2021/
+│   └── ...
+└── june harrow - dreamer.mp3        (a loose track)
 ```
 
-or
+With the **By label** preset (`<music>/<label>/<artist> - <release> [<label catno>] <year>`) it becomes:
 
 ```
-<music>/<genre>/<artist> - <release> [<label catno>] <year>
-Music/Jazz/The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/
+Music/
+├── Fernwood/
+│   └── Kite Parade - Slow Signals [Fernwood FRN-07] 2021/
+│       ├── 01 - Kite Parade - Slow Signals.flac
+│       ├── 02 - Kite Parade - Night Ferry.flac
+│       ├── cover.jpg
+│       └── info.txt
+├── Moonfield/
+│   └── The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/
+│       ├── A1 - The Velvet Owls feat. June Ray - Lantern.flac
+│       ├── B1 - The Velvet Owls - Midnight Harbour.flac
+│       ├── cover.jpg
+│       └── info.txt
+├── Northgate/
+│   └── VA - Winter Sessions 9 [Northgate NG100] 2008/
+│       ├── CD1/
+│       │   ├── 1-01 - Artist One - Opening.mp3
+│       │   └── 1-02 - Artist Three - Interlude.mp3
+│       ├── CD2/
+│       │   ├── 2-01 - Artist Two - Finale.mp3
+│       │   └── cover.jpg
+│       └── info.txt
+└── unknown label/
+    └── June Harrow - Dreamer/
+        └── 01 - June Harrow - Dreamer.mp3
 ```
+
+Swap the `label` folder for `genre` (the **By genre** preset) and the same releases are filed like this:
+
+```
+Music/
+├── Electronic/
+│   ├── Kite Parade - Slow Signals [Fernwood FRN-07] 2021/
+│   │   ├── 01 - Kite Parade - Slow Signals.flac
+│   │   ├── 02 - Kite Parade - Night Ferry.flac
+│   │   ├── cover.jpg
+│   │   └── info.txt
+│   └── VA - Winter Sessions 9 [Northgate NG100] 2008/
+│       ├── CD1/ ...
+│       └── CD2/ ...
+├── Folk/
+│   └── June Harrow - Dreamer/
+│       └── 01 - June Harrow - Dreamer.mp3
+└── Jazz/
+    └── The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019/
+        ├── A1 - The Velvet Owls feat. June Ray - Lantern.flac
+        ├── B1 - The Velvet Owls - Midnight Harbour.flac
+        ├── cover.jpg
+        └── info.txt
+```
+
+Notes on the trees:
+
+- Vinyl sides (`A1`, `B1`) are kept. Other tracks are numbered `01`, `02`, and so on.
+- Multi-disc releases keep their disc folders (`CD1/`, `CD2/`), and the disc number goes in front of the
+  track number (`1-01`).
+- A loose track gets its own release folder.
+- A release with no label goes into `unknown label` (or `unknown genre`, and so on), never into an unnamed folder.
+- `cover.jpg` is the release cover. `info.txt` is only written when you switch on online metadata and
+  tick *Release info file*.
 
 All names in this README are made up.
-
-- **Safe:** start with a Dry Run, which shows every change and touches nothing. Every real run writes an
-  undo log, and *Undo last run* puts the files back where they were.
-- **Your layout:** pick a preset, or arrange the fields yourself. You can reorder them, swap them, and
-  add or remove them. Empty fields disappear cleanly, so you never get `[]` or a dangling ` - `.
-- **Optional online metadata:** fill in a missing label, catalogue number, year or genre, download cover
-  art, and write an `info.txt`. Discogs and MusicBrainz are both supported, and MusicBrainz works
-  without an account.
-- **Good with messy folders:** it handles vinyl sides (`A1`, `B2`), `feat.` artists, multi-disc
-  releases (`CD1`, `CD2`), compilations (`VA`), loose tracks, covers and scans, and macOS case-only
-  renames. Running it again changes nothing.
-
-> **Large collections take time.** Reading thousands of files takes minutes. Online lookups are
-> limited to about one per second, so with metadata switched on, tens of thousands of releases can
-> take hours. Always start with a Dry Run. You can cancel at any time: tidy-ep finishes the release
-> it is on, so nothing is left half-moved. When you run it again, releases that are already in place
-> are skipped quickly, and lookups are cached.
 
 ---
 
 ## Install (macOS)
 
-You need Python 3.9 or newer with Tk for the window. Homebrew users can run
-`brew install python python-tk`, or you can use the installer from [python.org](https://www.python.org/downloads/macos/).
+You need Python 3.9 or newer with Tk for the window. With Homebrew, run `brew install python python-tk`.
+You can also use the installer from [python.org](https://www.python.org/downloads/macos/).
 
-**Option 1: one line in Terminal**
+### Option 1: one line in Terminal
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ioannisgalbos/ep-tidy/main/install.sh | sh
 ```
 
-**Option 2: from a clone**
+### Option 2: from a clone
 
 ```sh
 git clone https://github.com/ioannisgalbos/ep-tidy.git
@@ -63,27 +129,48 @@ cd ep-tidy
 ./install.sh
 ```
 
-The installer:
+### What the installer does
 
-- creates a private Python environment in `~/.local/share/tidy-ep/venv` with the two libraries tidy-ep
+- Creates a private Python environment in `~/.local/share/tidy-ep/venv` with the two libraries tidy-ep
   needs (`mutagen` and `mediafile`). Your system Python is not touched.
-- links the commands `tidy-ep`, `tidy-ep-gui`, `ep-tidy` and `ep-import` into `~/bin`. Use
-  `--bin ~/.local/bin` to put them somewhere else.
-- creates **`~/Applications/tidy-ep.app`**. Open it from Finder, Spotlight or Launchpad. No Xcode is needed.
-- asks where your music is, unless you pass `--root ~/Music`. Existing settings are never overwritten.
+- Links the commands `tidy-ep`, `tidy-ep-gui`, `ep-tidy` and `ep-import` into `~/bin`. Pass
+  `--bin ~/.local/bin` to put them somewhere else. If that folder is not on your `PATH`, the installer
+  prints the line to add to `~/.zshrc`.
+- Creates **`~/Applications/tidy-ep.app`**, with its own icon. Open it from Finder, Spotlight or
+  Launchpad. No Xcode is needed.
+- Asks where your music is, unless you pass `--root ~/Music`. Existing settings are never overwritten.
 
 Other options: `--no-app`, `--python /path/to/python3`, `--dev` (an editable install, so a `git pull`
-is picked up straight away), and `--uninstall`. Your settings in `~/.config/tidy-ep` are kept.
+in the clone is picked up straight away) and `--uninstall`. Uninstalling keeps your settings in
+`~/.config/tidy-ep`.
 
-**Without installing:** from a clone, `./tidy-ep --gui` or `./tidy-ep --help` works, as long as your
-Python has `mutagen` and `mediafile` (`python3 -m pip install --user mutagen mediafile`).
-`pip install .` also works.
+### Update an existing install
+
+Updating keeps your settings. Run the same command you used to install:
+
+```sh
+# installed with the one-line command: run it again
+curl -fsSL https://raw.githubusercontent.com/ioannisgalbos/ep-tidy/main/install.sh | sh
+
+# installed from a clone
+cd ep-tidy
+git pull
+./install.sh
+```
+
+To remove tidy-ep, run `./install.sh --uninstall` from a clone. If you installed with the one-line
+command, run `~/.local/share/tidy-ep/src/install.sh --uninstall` instead.
+
+### Without installing
+
+From a clone, `./tidy-ep --gui` or `./tidy-ep --help` works if your Python has `mutagen` and
+`mediafile` (`python3 -m pip install --user mutagen mediafile`). `pip install .` also works.
 
 ---
 
 ## Using the app
 
-Open **tidy-ep.app**, or run `tidy-ep --gui`. The window works in four steps:
+Open **tidy-ep.app**, or run `tidy-ep --gui`. The window follows macOS Light and Dark Mode. It works in four steps:
 
 1. **Folders.** Choose your music folder, then choose what should happen:
    - *Organise in place*: everything is rearranged inside the music folder itself.
@@ -99,9 +186,9 @@ Open **tidy-ep.app**, or run `tidy-ep --gui`. The window works in four steps:
 
    Click a chip to select it. Use **◀ ▶** to move it, shift-click two chips and press **Swap** to
    exchange them, press **✕** to remove it, and use **+ Add** for fields, separators or
-   `[bracket]` groups. Power users can type the format straight into the text field under the chips.
-   The **preview** on the right updates as you edit.
-3. **Metadata** (optional). See below.
+   `[bracket]` groups. You can also type the format straight into the text field under the chips.
+   The **preview** on the right shows example releases before and after, and updates as you edit.
+3. **Metadata** (optional). See [Online metadata](#online-metadata-discogs-and-musicbrainz).
 4. Press **Preview (Dry Run)**. The log lists every planned change. When it looks right, press
    **Organise now**. The progress bar shows how many releases are done and roughly how long is left.
    **Cancel** stops after the current release. **Undo last run** reverses the last real run.
@@ -222,7 +309,7 @@ tidy-ep --show-config                                    # effective settings (t
 - Tags written: album, album artist, label, catalogue number, year, genre, plus an invisible `EPTIDY`
   marker. On the next run, a release with the marker is read from its tags only, so your own naming
   formats are never parsed back by mistake.
-- Never lost: when two releases would get the same name, the second gets ` (2)`. Existing files are
+- Nothing is lost: when two releases would get the same name, the second gets ` (2)`. Existing files are
   never overwritten. Folders left empty by a move are removed, and undo puts them back.
 
 ## Undo

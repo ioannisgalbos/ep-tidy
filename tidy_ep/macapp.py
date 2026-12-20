@@ -8,7 +8,10 @@ Menu bar name: macOS takes the bold application name next to the Apple logo from
 that contains the running Mach-O executable. If the launcher simply ran the venv's python (a
 symlink into e.g. Homebrew's Python.framework/.../Python.app), macOS would call the app "Python".
 So the real Python binary is copied, byte for byte, into Contents/MacOS/tidy-ep-python and the
-launcher runs that copy. macOS then finds tidy-ep.app/Contents/Info.plist and shows "tidy-ep".
+launcher runs that copy. On macOS framework builds (Homebrew, python.org) the usual
+bin/python3.x is only a small stub that immediately execs
+Resources/Python.app/Contents/MacOS/Python, so that Python.app binary is what gets copied.
+macOS then finds tidy-ep.app/Contents/Info.plist and shows "tidy-ep".
 The copy keeps the original code signature, and the launcher sets PYTHONPATH / VIRTUAL_ENV so the
 copied interpreter still sees the venv's packages.
 """
@@ -117,13 +120,31 @@ def _can_bundle(real: str) -> bool:
     return sys.platform != "darwin" and magic == _ELF_MAGIC
 
 
+def _resolve_real_python(python: str) -> str:
+    """The Mach-O executable that actually ends up running when *python* is started.
+
+    macOS framework builds of Python (Homebrew, python.org) put a small stub in
+    <prefix>/bin/python3.x whose only job is to exec <prefix>/Resources/Python.app/Contents/MacOS/Python.
+    Copying the stub would therefore still run Python.app from the framework, and macOS would show
+    "Python" in the menu bar. Return the Python.app binary when it exists, otherwise the resolved
+    path of *python* itself.
+    """
+    real = os.path.realpath(python)
+    bindir = os.path.dirname(real)
+    if os.path.basename(bindir) == "bin":
+        app_bin = os.path.join(os.path.dirname(bindir), "Resources", "Python.app", "Contents", "MacOS", "Python")
+        if os.path.isfile(app_bin):
+            return app_bin
+    return real
+
+
 def bundle_python(python: str, macos_dir: str) -> str:
     """Copy the real interpreter behind *python* to <macos_dir>/tidy-ep-python.
 
     Returns the copied path, or "" if copying is not possible or not safe (the launcher then
     falls back to running *python* directly, exactly as before).
     """
-    real = os.path.realpath(python)
+    real = _resolve_real_python(python)
     if not _can_bundle(real):
         return ""
     dest = os.path.join(macos_dir, BUNDLED_PYTHON)

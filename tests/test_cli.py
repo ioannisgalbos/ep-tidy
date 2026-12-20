@@ -176,7 +176,7 @@ class MacAppBundledPythonTests(EnvMixin, unittest.TestCase):
         self.assertTrue(os.path.isfile(bundled))
         self.assertTrue(os.access(bundled, os.X_OK))
         self.assertFalse(os.path.islink(bundled))
-        with open(os.path.realpath(sys.executable), "rb") as a, open(bundled, "rb") as b:
+        with open(macapp._resolve_real_python(sys.executable), "rb") as a, open(bundled, "rb") as b:
             self.assertEqual(a.read(), b.read())      # byte-for-byte copy keeps the code signature
         text = self._launcher(app)
         self.assertIn('exec "$DIR/tidy-ep-python" -m tidy_ep.gui "$@"', text)
@@ -215,3 +215,52 @@ class MacAppBundledPythonTests(EnvMixin, unittest.TestCase):
         macapp.build_app(d, python=sys.executable)
         app = macapp.build_app(d, python=os.path.join(self.tmp, "missing-python"))
         self.assertFalse(os.path.exists(os.path.join(app, "Contents", "MacOS", "tidy-ep-python")))
+
+    def _framework(self, with_app=True, app_bytes=None):
+        """A macOS framework layout: <prefix>/bin/python3.15 is a stub that execs the real
+        interpreter in <prefix>/Resources/Python.app/Contents/MacOS/Python."""
+        prefix = os.path.join(self.tmp, "Frameworks", "Python.framework", "Versions", "3.15")
+        os.makedirs(os.path.join(prefix, "bin"))
+        stub = os.path.join(prefix, "bin", "python3.15")
+        with open(stub, "wb") as fh:
+            fh.write(b"\xcf\xfa\xed\xfe" + b"framework stub that execs Python.app" + b"\x00" * 64)
+        os.chmod(stub, 0o755)
+        real = os.path.join(prefix, "Resources", "Python.app", "Contents", "MacOS", "Python")
+        if with_app:
+            os.makedirs(os.path.dirname(real))
+            with open(real, "wb") as fh:
+                fh.write(app_bytes if app_bytes is not None
+                         else b"\xcf\xfa\xed\xfe" + b"the real framework interpreter" + b"\x01" * 256)
+            os.chmod(real, 0o755)
+        return prefix, stub, real
+
+    def test_framework_stub_copies_the_python_app_binary(self):
+        prefix, stub, real = self._framework()
+        # through a venv symlink, as install.sh's venv python normally is
+        venv_bin = os.path.join(self.tmp, "venv", "bin")
+        os.makedirs(venv_bin)
+        link = os.path.join(venv_bin, "python")
+        os.symlink(stub, link)
+        self.assertEqual(macapp._resolve_real_python(link), real)
+        app = macapp.build_app(os.path.join(self.tmp, "Applications"), python=link)
+        bundled = os.path.join(app, "Contents", "MacOS", "tidy-ep-python")
+        with open(real, "rb") as a, open(bundled, "rb") as b:
+            self.assertEqual(a.read(), b.read())      # the real interpreter, not the stub
+        with open(stub, "rb") as a, open(bundled, "rb") as b:
+            self.assertNotEqual(a.read(), b.read())
+        self.assertTrue(os.access(bundled, os.X_OK))
+        self.assertIn('exec "$DIR/tidy-ep-python" -m tidy_ep.gui "$@"', self._launcher(app))
+
+    def test_without_python_app_the_binary_itself_is_copied(self):
+        prefix, stub, real = self._framework(with_app=False)
+        self.assertEqual(macapp._resolve_real_python(stub), stub)
+        app = macapp.build_app(os.path.join(self.tmp, "Applications"), python=stub)
+        with open(stub, "rb") as a, open(os.path.join(app, "Contents", "MacOS", "tidy-ep-python"), "rb") as b:
+            self.assertEqual(a.read(), b.read())
+
+    def test_python_app_with_relative_library_paths_falls_back(self):
+        prefix, stub, real = self._framework(
+            app_bytes=b"\xcf\xfa\xed\xfe" + b"@executable_path/../Python" + b"\x01" * 64)
+        app = macapp.build_app(os.path.join(self.tmp, "Applications"), python=stub)
+        self.assertFalse(os.path.exists(os.path.join(app, "Contents", "MacOS", "tidy-ep-python")))
+        self.assertIn('exec "%s" -m tidy_ep.gui "$@"' % stub, self._launcher(app))

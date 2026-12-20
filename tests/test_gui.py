@@ -352,3 +352,225 @@ class WindowColourTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --------------------------------------------------------------------------- macOS app name / Dock icon
+class _FakeFn:
+    """Stands in for one typed objc_msgSend prototype; records calls."""
+    def __init__(self, rt, kind):
+        self.rt, self.kind = rt, kind
+
+    def __call__(self, receiver, selector, *args):
+        sel = self.rt.sels.get(selector, selector)
+        self.rt.calls.append((self.kind, receiver, sel) + tuple(args))
+        if self.rt.raise_on == sel:
+            raise OSError("simulated failure")
+        return self.rt.dispatch(receiver, sel, args)
+
+
+class FakeObjCRuntime:
+    """Minimal fake of Foundation/AppKit through ctypes, enough for macos_identity."""
+    def __init__(self, mutable=True):
+        self.calls = []
+        self.raise_on = None
+        self.mutable = mutable
+        self.strings = {}
+        self.classes = {}
+        self.sels = {}
+        self.next_id = 1000
+        self.info = self._new("infoDictionary")
+        self.localized = self._new("localizedInfoDictionary")
+        self.bundle = self._new("mainBundle")
+        self.app = self._new("sharedApplication")
+        self.menu = self._new("mainMenu")
+        self.item = self._new("item0")
+        self.submenu = self._new("appMenu")
+        self.dicts = {}
+        lib = self
+
+        class Lib:
+            def __getattr__(self, name):
+                return getattr(lib, name)
+        self.lib = Lib()
+        self.objc_getClass = _Attr(lambda n: self._class(n))
+        self.sel_registerName = _Attr(lambda n: self._sel(n))
+
+    def _new(self, label):
+        self.next_id += 1
+        return self.next_id
+
+    def _class(self, name):
+        name = name.decode() if isinstance(name, bytes) else name
+        if name not in self.classes:
+            self.classes[name] = self._new(name)
+        return self.classes[name]
+
+    def _sel(self, name):
+        self.next_id += 1
+        self.sels[self.next_id] = name.decode() if isinstance(name, bytes) else name
+        return self.next_id
+
+    def _LoadLibrary(self, path):
+        self.loaded = getattr(self, "loaded", []) + [path]
+        return self.lib
+
+    def dispatch(self, receiver, sel, args):
+        if sel == "stringWithUTF8String:":
+            h = self._new("str")
+            self.strings[h] = args[0].decode("utf-8")
+            return h
+        if sel == "mainBundle":
+            return self.bundle
+        if sel == "infoDictionary":
+            return self.info
+        if sel == "localizedInfoDictionary":
+            return self.localized
+        if sel == "isKindOfClass:":
+            return self.mutable
+        if sel == "setObject:forKey:":
+            self.dicts.setdefault(receiver, {})[self.strings[args[1]]] = self.strings[args[0]]
+            return None
+        if sel == "sharedApplication":
+            return self.app
+        if sel == "mainMenu":
+            return self.menu
+        if sel == "itemAtIndex:":
+            return self.item if args[0] == 0 else None
+        if sel == "submenu":
+            return self.submenu
+        if sel == "setTitle:":
+            self.menu_title = self.strings[args[0]]
+            return None
+        if sel == "dataWithBytes:length:":
+            self.data_len = args[1]
+            return self._new("data")
+        if sel == "alloc":
+            return self._new("alloc")
+        if sel == "initWithData:":
+            return self._new("image")
+        if sel == "setApplicationIconImage:":
+            self.icon_set = args[0]
+            return None
+        return self._new("unknown")
+
+
+class _Attr:
+    def __init__(self, fn):
+        self.fn = fn
+
+    def __call__(self, *a):
+        return self.fn(*a)
+
+
+def _install_fake_runtime(test, fake):
+    import ctypes
+    from tidy_ep import macos_identity as mid
+
+    def fake_cfunctype(restype, *argtypes):
+        kind = (getattr(restype, "__name__", str(restype)), tuple(getattr(a, "__name__", str(a)) for a in argtypes))
+        return lambda *name_lib: _FakeFn(fake, kind)
+
+    for target, attr, value in ((ctypes.cdll, "LoadLibrary", fake._LoadLibrary),
+                                (ctypes, "CFUNCTYPE", fake_cfunctype),
+                                (mid, "is_macos", lambda: True)):
+        p = mock.patch.object(target, attr, value)
+        p.start()
+        test.addCleanup(p.stop)
+    return mid
+
+
+class MacIdentityTests(unittest.TestCase):
+    def test_non_darwin_is_noop(self):
+        from tidy_ep import macos_identity as mid
+        with mock.patch.object(mid, "is_macos", lambda: False), \
+                mock.patch("ctypes.cdll.LoadLibrary", side_effect=AssertionError("must not load frameworks")):
+            self.assertFalse(mid.set_bundle_name())
+            res = mid.apply_after_tk(None, png=b"")
+            self.assertEqual(res, {"menu": False, "dock_icon": False, "tk_icon": False})
+
+    def test_bundle_name_is_set_before_tk(self):
+        fake = FakeObjCRuntime()
+        mid = _install_fake_runtime(self, fake)
+        self.assertTrue(mid.set_bundle_name())
+        for d in (fake.info, fake.localized):
+            self.assertEqual(fake.dicts[d], {"CFBundleName": "tidy-ep", "CFBundleDisplayName": "tidy-ep"})
+        self.assertTrue(any(p.endswith("/Foundation") for p in fake.loaded))
+        self.assertTrue(any(p.endswith("/AppKit") for p in fake.loaded))
+
+    def test_immutable_info_dictionary_is_left_alone(self):
+        fake = FakeObjCRuntime(mutable=False)
+        mid = _install_fake_runtime(self, fake)
+        self.assertFalse(mid.set_bundle_name())
+        self.assertEqual(fake.dicts, {})
+
+    def test_menu_title_and_dock_icon_after_tk(self):
+        fake = FakeObjCRuntime()
+        mid = _install_fake_runtime(self, fake)
+        png = mid._icon_png()
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        res = mid.apply_after_tk(None, png=png)
+        self.assertTrue(res["menu"])
+        self.assertTrue(res["dock_icon"])
+        self.assertEqual(fake.menu_title, "tidy-ep")
+        self.assertEqual(fake.data_len, len(png))
+        self.assertTrue(fake.icon_set)
+
+    def test_every_msgsend_prototype_has_exact_arity(self):
+        fake = FakeObjCRuntime()
+        mid = _install_fake_runtime(self, fake)
+        mid.set_bundle_name()
+        mid.apply_after_tk(None, png=mid._icon_png())
+        # (kind) -> selectors that may use it; each prototype lists self + _cmd + its arguments
+        expect_args = {"mainBundle": 0, "infoDictionary": 0, "localizedInfoDictionary": 0, "sharedApplication": 0,
+                       "mainMenu": 0, "submenu": 0, "alloc": 0, "stringWithUTF8String:": 1, "setTitle:": 1,
+                       "initWithData:": 1, "setApplicationIconImage:": 1, "isKindOfClass:": 1, "itemAtIndex:": 1,
+                       "setObject:forKey:": 2, "dataWithBytes:length:": 2}
+        for call in fake.calls:
+            kind, _recv, sel = call[:3]
+            if sel in expect_args:
+                self.assertEqual(len(kind[1]), 2 + expect_args[sel], (sel, kind))
+                self.assertEqual(len(call) - 3, expect_args[sel], sel)
+        kinds = {c[0] for c in fake.calls}
+        self.assertGreaterEqual(len(kinds), 5)   # several distinct typed prototypes, not one untyped send
+
+    def test_errors_are_swallowed(self):
+        fake = FakeObjCRuntime()
+        mid = _install_fake_runtime(self, fake)
+        fake.raise_on = "mainBundle"
+        self.assertFalse(mid.set_bundle_name())
+        fake.raise_on = "sharedApplication"
+        res = mid.apply_after_tk(None, png=mid._icon_png())
+        self.assertFalse(res["menu"])
+        self.assertFalse(res["dock_icon"])
+
+    def test_missing_frameworks_are_swallowed(self):
+        from tidy_ep import macos_identity as mid
+        with mock.patch.object(mid, "is_macos", lambda: True), \
+                mock.patch("ctypes.cdll.LoadLibrary", side_effect=OSError("no such framework")):
+            self.assertFalse(mid.set_bundle_name())
+            res = mid.apply_after_tk(None, png=b"\x89PNG")
+            self.assertFalse(res["menu"])
+            self.assertFalse(res["dock_icon"])
+
+    def test_main_sets_name_before_creating_tk(self):
+        import inspect
+        from tidy_ep import gui
+        src = inspect.getsource(gui.main)
+        self.assertLess(src.index("set_bundle_name()"), src.index("tk.Tk("))
+        self.assertIn('className=macos_identity.APP_NAME', src)
+        self.assertIn('baseName=macos_identity.APP_NAME', src)
+        self.assertIn("apply_after_tk(root)", src)
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") and _tk_ok(), "needs tkinter and a display (e.g. xvfb-run)")
+class WindowIdentityTests(unittest.TestCase):
+    def test_window_class_and_icon(self):
+        import tkinter as tk
+        from tidy_ep import macos_identity as mid
+        root = tk.Tk(baseName=mid.APP_NAME, className=mid.APP_NAME)
+        try:
+            self.assertEqual(root.winfo_class().lower(), "tidy-ep")
+            res = mid.apply_after_tk(root)
+            self.assertTrue(res["tk_icon"])
+        finally:
+            root.destroy()

@@ -3,6 +3,8 @@
 **Organise your music collection into the folder layout and names you choose.** tidy-ep comes as a
 simple Mac app and as a terminal command, and both use the same engine.
 
+![tidy-ep app window](docs/screenshot.png)
+
 tidy-ep (previously **ep-tidy**) reads the tags of every release in your music folder to work out the
 artist, release, label, catalogue number, year and genre. If you switch on online metadata, it can look
 up whatever is missing on Discogs or MusicBrainz. Then it files each release where you want it.

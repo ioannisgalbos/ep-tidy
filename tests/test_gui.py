@@ -5,7 +5,7 @@ from unittest import mock
 import helpers
 from helpers import listing, small_library
 from tidy_ep import config as cfg
-from tidy_ep.gui_model import AppController, ChipRow, human_time, tree_lines, LARGE_NOTE, HELP_TEXT
+from tidy_ep.gui_model import AppController, ChipRow, human_time, tree_lines, LARGE_NOTE, HELP_TEXT, layout_examples
 from tidy_ep.formats import DEFAULT_RELEASE_FORMAT, DEFAULT_TRACK_FORMAT
 
 
@@ -183,6 +183,104 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.c.drain()[0][0], "error")
 
 
+class LayoutExampleTests(unittest.TestCase):
+    """The live 'Example: ...' line under each of the three Layout format boxes."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="tidy-ep-ex-")
+        self.c = AppController(cfg.Settings(source=self.tmp), conf_path=os.path.join(self.tmp, "c.json"), conf_dir=self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def ex(self, lowercase=False):
+        self.c.s.lowercase = lowercase
+        return {k: v[0] for k, v in self.c.layout_examples().items()}
+
+    def test_presets(self):
+        want = {
+            "label": "Example: Moonfield/",
+            "genre": "Example: Jazz/",
+            "genre-label": "Example: Jazz/Moonfield/",
+            "artist": "Example: The Velvet Owls/",
+            "year": "Example: 2019/",
+            "initial": "Example: V/The Velvet Owls/",
+            "flat": "Example: (directly inside your music folder)",
+        }
+        for key, folders in want.items():
+            self.c.apply_preset(key)
+            e = self.ex()
+            self.assertEqual(e["hierarchy"], folders, key)
+            self.assertEqual(e["track"], "Example: A1 - The Velvet Owls feat. June Ray - Lantern.flac", key)
+            if key in ("artist", "initial"):
+                self.assertEqual(e["release"], "Example: 2019 - Midnight Harbour [Moonfield MF012]", key)
+            else:
+                self.assertEqual(e["release"], "Example: The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019", key)
+
+    def test_lowercase_toggle(self):
+        self.c.apply_preset("genre-label")
+        e = self.ex(lowercase=True)
+        self.assertEqual(e["hierarchy"], "Example: jazz/moonfield/")
+        self.assertEqual(e["release"], "Example: the velvet owls - midnight harbour [moonfield mf012] 2019")
+        self.assertEqual(e["track"], "Example: a1 - the velvet owls feat. june ray - lantern.flac")
+        self.c.apply_preset("label")
+        self.assertEqual(self.ex(lowercase=True)["hierarchy"], "Example: moonfield/")
+        self.assertEqual(self.ex(lowercase=False)["hierarchy"], "Example: Moonfield/")
+
+    def test_custom_template_edits(self):
+        # typed straight into the box, as in the user's screenshot
+        self.c.rows["hierarchy"].set_template("<artist>")
+        self.c.rows["release"].set_template("<release> - [<label> <catno>] <year>")
+        self.c.rows["track"].set_template("<disc>-<track> - <artist> - <title>")
+        e = self.ex()
+        self.assertEqual(e["hierarchy"], "Example: The Velvet Owls/")
+        self.assertEqual(e["release"], "Example: Midnight Harbour - [Moonfield MF012] 2019")
+        self.assertEqual(e["track"], "Example: A1 - The Velvet Owls feat. June Ray - Lantern.flac")
+        # chip edits: move the first release chip to the right
+        r = self.c.rows["release"]
+        r.set_template(DEFAULT_RELEASE_FORMAT)
+        r.select(0)
+        r.move(1)
+        self.assertEqual(self.ex()["release"], "Example: Midnight Harbour - The Velvet Owls [Moonfield MF012] 2019")
+        t = self.c.rows["track"]
+        t.set_template("<track> - <title>")
+        self.assertEqual(self.ex()["track"], "Example: A1 - Lantern.flac")
+        h = self.c.rows["hierarchy"]
+        h.set_template("")
+        self.assertEqual(self.ex()["hierarchy"], "Example: (directly inside your music folder)")
+
+    def test_examples_match_preview(self):
+        for key in ("label", "genre", "genre-label", "initial"):
+            for lc in (False, True):
+                self.c.apply_preset(key)
+                e = self.ex(lowercase=lc)
+                after = self.c.preview()[1]
+                for seg in e["hierarchy"].replace("Example: ", "").rstrip("/").split("/"):
+                    self.assertIn(seg + "/", after)
+                self.assertIn(e["release"].replace("Example: ", "") + "/", after)
+                self.assertIn(e["track"].replace("Example: ", ""), after)
+
+    def test_invalid_templates_are_reported_not_crashed(self):
+        res = layout_examples("<bpm>", "<release> [", "<artist>")
+        self.assertTrue(res["hierarchy"][1])
+        self.assertIn("unknown field <bpm>", res["hierarchy"][0])
+        self.assertTrue(res["release"][1])
+        self.assertIn("brackets do not match", res["release"][0])
+        self.assertTrue(res["track"][1])
+        self.assertIn("<track> or <title>", res["track"][0])
+        res = layout_examples("<genre>", "", "<track> - <bpm>")
+        self.assertTrue(res["release"][1])
+        self.assertIn("add at least one field", res["release"][0])
+        self.assertTrue(res["track"][1])
+        self.assertIn("<bpm>", res["track"][0])
+        for bad in (None, "<", "[[[", "{", "<genre>/<oops>", "a/b/c"):
+            for args in ((bad, bad, bad), (bad or "", "<release>", "<title>")):
+                out = layout_examples(*args)
+                self.assertEqual(set(out), {"hierarchy", "release", "track"})
+                for text, _ in out.values():
+                    self.assertIsInstance(text, str)
+
+
 def _tk_ok():
     try:
         import tkinter
@@ -347,6 +445,102 @@ class WindowColourTests(unittest.TestCase):
         self._check(True)
 
     def test_light_window_colours(self):
+        self._check(False)
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") and _tk_ok(), "needs tkinter and a display (e.g. xvfb-run)")
+class WindowExampleTests(unittest.TestCase):
+    def _build(self, dark):
+        import tkinter as tk
+        from tkinter import ttk
+        from tidy_ep import gui
+        root = tk.Tk()
+        _force_theme(ttk.Style(root), dark)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        app = gui.App(root, AppController(cfg.Settings(source=tmp), conf_path=os.path.join(tmp, "c.json"), conf_dir=tmp))
+        root.update()
+        return root, app
+
+    def _texts(self, app):
+        return {k: ed.example.cget("text") for k, ed in app.editors.items()}
+
+    def _check(self, dark):
+        from tkinter import ttk
+        from tidy_ep import gui
+        root, app = self._build(dark)
+        try:
+            p = gui.PALETTES["dark" if dark else "light"]
+            self.assertEqual(app.theme, "dark" if dark else "light")
+            t = self._texts(app)
+            self.assertEqual(t["hierarchy"], "Example: Moonfield/")
+            self.assertEqual(t["release"], "Example: The Velvet Owls - Midnight Harbour [Moonfield MF012] 2019")
+            self.assertEqual(t["track"], "Example: A1 - The Velvet Owls feat. June Ray - Lantern.flac")
+            # each example sits directly under its own entry box
+            for ed in app.editors.values():
+                entry = [w for w in ed.winfo_children() if w.winfo_class() == "TEntry"][0]
+                self.assertEqual(int(ed.example.grid_info()["row"]), int(entry.grid_info()["row"]) + 1)
+                self.assertEqual(str(ed.example.cget("style")), "Muted.TLabel")
+            st = ttk.Style(root)
+            self.assertEqual(st.lookup("Muted.TLabel", "foreground"), p["muted"])
+            self.assertEqual(st.lookup("Error.TLabel", "foreground"), p["error"])
+
+            # preset switch
+            app.v_preset.set("By genre, then label")
+            app.preset_chosen()
+            self.assertEqual(self._texts(app)["hierarchy"], "Example: Jazz/Moonfield/")
+            app.v_preset.set("Flat (all releases in one folder)")
+            app.preset_chosen()
+            self.assertEqual(self._texts(app)["hierarchy"], "Example: (directly inside your music folder)")
+
+            # chip move
+            app.v_preset.set("By label")
+            app.preset_chosen()
+            ed = app.editors["release"]
+            ed._click(0, type("E", (), {"state": 0})())
+            ed.b_right.invoke()
+            self.assertEqual(self._texts(app)["release"], "Example: Midnight Harbour - The Velvet Owls [Moonfield MF012] 2019")
+
+            # lowercase toggle
+            app.v_lower.set(True)
+            app.changed()
+            t = self._texts(app)
+            self.assertEqual(t["hierarchy"], "Example: moonfield/")
+            self.assertEqual(t["track"], "Example: a1 - the velvet owls feat. june ray - lantern.flac")
+
+            # typing straight into the box updates the example before Return
+            ed = app.editors["track"]
+            ed.var.set("<track>. <title>")
+            root.update()
+            self.assertEqual(self._texts(app)["track"], "Example: a1. lantern.flac")
+            ed.var.set("<bpm>")
+            root.update()
+            self.assertIn("unknown field <bpm>", self._texts(app)["track"])
+            self.assertEqual(str(ed.example.cget("style")), "Error.TLabel")
+            ed._typed()
+            self.assertEqual(str(ed.example.cget("style")), "Error.TLabel")
+            ed.var.set("<track> - <title>")
+            ed._typed()
+            self.assertEqual(str(ed.example.cget("style")), "Muted.TLabel")
+            self.assertEqual(self._texts(app)["track"], "Example: a1 - lantern.flac")
+
+            # live theme switch recolours the example lines through the styles
+            other = not dark
+            _force_theme(st, other)
+            root.update()
+            app.watch_theme()
+            self.assertEqual(app.theme, "dark" if other else "light")
+            q = gui.PALETTES[app.theme]
+            self.assertEqual(st.lookup("Muted.TLabel", "foreground"), q["muted"])
+            self.assertEqual(st.lookup("Error.TLabel", "foreground"), q["error"])
+            self.assertTrue(self._texts(app)["release"].startswith("Example: "))
+        finally:
+            root.destroy()
+
+    def test_dark(self):
+        self._check(True)
+
+    def test_light(self):
         self._check(False)
 
 

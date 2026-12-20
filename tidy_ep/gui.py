@@ -18,7 +18,7 @@ from . import __version__
 from . import config as cfg
 from .config import MODES
 from .formats import FIELDS, PRESETS
-from .gui_model import AppController, ChipRow, HELP_TEXT, LARGE_NOTE, SEPARATORS, GROUPS
+from .gui_model import AppController, ChipRow, HELP_TEXT, LARGE_NOTE, SEPARATORS, GROUPS, layout_examples
 from .metadata import PROVIDERS, TAG_FIELDS
 
 PAD = 6
@@ -179,10 +179,29 @@ class ChipEditor(ttk.Frame):
         ent.grid(row=3, column=0, columnspan=2, sticky="we", pady=(3, 0))
         ent.bind("<Return>", self._typed)
         ent.bind("<FocusOut>", self._typed)
-        self.err = ttk.Label(self, text="", style="Error.TLabel")
-        self.err.grid(row=4, column=0, columnspan=2, sticky="w")
+        # live example of what this format produces (or the format problem, in the error colour)
+        self.example = ttk.Label(self, text="", style="Muted.TLabel", wraplength=520)
+        self.example.grid(row=4, column=0, columnspan=2, sticky="w", pady=(1, 0))
+        self.err = self.example   # kept for compatibility
+        self.lowercase = False
+        self.var.trace_add("write", lambda *a: self.show_example())
         self.columnconfigure(0, weight=1)
         self.refresh()
+
+    def show_example(self, lowercase=None):
+        """Update the example line from whatever is in the text box right now (even before Return/FocusOut)."""
+        if lowercase is not None:
+            self.lowercase = lowercase
+        try:
+            typed = self.var.get()
+            tpl = {k: typed for k in ("hierarchy", "release", "track")}
+            for k in tpl:
+                if k != self.row.kind:
+                    tpl[k] = "<track>" if k == "track" else "<release>"   # other rows are not shown here
+            text, is_err = layout_examples(tpl["hierarchy"], tpl["release"], tpl["track"], self.lowercase)[self.row.kind]
+        except Exception as e:   # never let a half-typed format break the window
+            text, is_err = "cannot show an example (%s)" % e, True
+        self.example.configure(text=text, style="Error.TLabel" if is_err else "Muted.TLabel")
 
     def _typed(self, _evt=None):
         if self.var.get() != self.row.template():
@@ -220,8 +239,7 @@ class ChipEditor(ttk.Frame):
             w.bind("<Button-1>", lambda e, i=i: self._click(i, e))
         if self.var.get() != self.row.template():
             self.var.set(self.row.template())
-        p = self.row.problem()
-        self.err.configure(text=p or "")
+        self.show_example()
         one = len(self.row.selected) == 1
         for b, ok in ((self.b_left, one), (self.b_right, one), (self.b_swap, len(self.row.selected) == 2),
                       (self.b_del, bool(self.row.selected))):
@@ -493,6 +511,9 @@ class App:
             t.delete("1.0", "end")
             t.insert("1.0", txt)
             t.configure(state="disabled")
+        lc = bool(self.c.s.lowercase)
+        for ed in self.editors.values():
+            ed.show_example(lc)
         self.set_running(self.c.running)
 
     def preset_chosen(self, _e=None):

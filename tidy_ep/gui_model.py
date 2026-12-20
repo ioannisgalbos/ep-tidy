@@ -9,7 +9,8 @@ from typing import Callable, List, Optional, Tuple
 
 from . import config as cfg
 from .formats import (FIELDS, HIERARCHY_FIELDS, RELEASE_FIELDS, TRACK_FIELDS, PRESETS, Token, tokenize, join_tokens,
-                      validate, render, render_hierarchy, release_values, parse_hierarchy, hierarchy_text)
+                      validate, render, render_hierarchy, release_values, parse_hierarchy, hierarchy_text,
+                      template_fields)
 
 SEPARATORS = [(" - ", "dash  ( - )"), (" ", "space"), (" _ ", "underscore ( _ )"), (". ", "dot ( . )"), (", ", "comma ( , )")]
 GROUPS = [("[<label> <catno>]", "[label catno]"), ("(<year>)", "(year)"), ("[<catno>]", "[catno]"), ("(<label>)", "(label)")]
@@ -218,6 +219,68 @@ class ChipRow:
         return True
 
 
+FLAT_EXAMPLE = "(directly inside your music folder)"
+
+
+def layout_examples(hierarchy: str, release_format: str, track_format: str, lowercase: bool = False) -> dict:
+    """Live 'Example: ...' line for each of the three Layout formats.
+
+    Uses the first preview sample release (The Velvet Owls - Midnight Harbour) and the real rendering
+    engine, so the examples match the Preview pane and follow the 'all lowercase' toggle.
+    Returns {kind: (text, is_error)} for kind in 'hierarchy', 'release', 'track'. When a format is
+    invalid the text is a short problem description and is_error is True. Never raises.
+    """
+    _, vals, tracks = SAMPLES[0]
+    v = release_values(vals["artist"], vals["release"], vals["label"], vals["catno"], vals["year"], vals["genre"],
+                       vals.get("va", False))
+    out = {}
+
+    # folders
+    try:
+        segs = parse_hierarchy(hierarchy)
+        prob = None
+        for i, seg in enumerate(segs, 1):
+            prob = validate(seg, HIERARCHY_FIELDS, "folder level %d" % i)
+            if prob:
+                break
+        if prob:
+            out["hierarchy"] = (prob, True)
+        elif not segs:
+            out["hierarchy"] = ("Example: " + FLAT_EXAMPLE, False)
+        else:
+            out["hierarchy"] = ("Example: " + "/".join(render_hierarchy(segs, v, lowercase)) + "/", False)
+    except Exception as e:  # never crash the window over a half-typed format
+        out["hierarchy"] = ("folders: cannot show an example (%s)" % e, True)
+
+    # release folder
+    try:
+        prob = validate(release_format or "", RELEASE_FIELDS, "release folder name")
+        if prob:
+            out["release"] = (prob, True)
+        else:
+            out["release"] = ("Example: " + (render(release_format, v, lowercase) or "unknown release"), False)
+    except Exception as e:
+        out["release"] = ("release folder name: cannot show an example (%s)" % e, True)
+
+    # track file
+    try:
+        tpl = track_format or ""
+        prob = validate(tpl, TRACK_FIELDS, "track file name")
+        if not prob:
+            fs = template_fields(tpl)
+            if "track" not in fs and "title" not in fs:
+                prob = "track file name: include <track> or <title>, or every track would get the same name"
+        if prob:
+            out["track"] = (prob, True)
+        else:
+            _, disc, trk, art, title, ext = tracks[0]
+            tv = dict(v, disc=disc, track=trk.lower() if lowercase else trk, artist=art, title=title)
+            out["track"] = ("Example: " + render(tpl, tv, lowercase) + ext, False)
+    except Exception as e:
+        out["track"] = ("track file name: cannot show an example (%s)" % e, True)
+    return out
+
+
 def tree_lines(entries: List[Tuple[List[str], List[str]]], root_label: str = "<music>") -> List[str]:
     """Draw folders/files as a tree. entries: (folder path parts, files)."""
     tree: dict = {}
@@ -292,6 +355,11 @@ class AppController:
         if self.s.metadata_enabled and self.s.provider == "discogs" and not (self.s.discogs_token or os.environ.get("DISCOGS_TOKEN")):
             res.append("Discogs only needs a Discogs token (or pick MusicBrainz).")
         return res
+
+    def layout_examples(self) -> dict:
+        """{kind: (text, is_error)} for the live example line under each Layout format box."""
+        return layout_examples(self.rows["hierarchy"].template(), self.rows["release"].template(),
+                               self.rows["track"].template(), self.s.lowercase)
 
     # ---- preview
     def preview(self) -> Tuple[str, str]:

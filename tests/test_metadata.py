@@ -106,8 +106,9 @@ class MusicBrainzTests(Base):
         e = self.engine(mb_web(), sleeper=sl, provider="musicbrainz")
         e.lookup(Q)
         self.assertGreaterEqual(len(sl.waits), 1)
-        self.assertTrue(all(0 < w <= 1.1 for w in sl.waits))
-        self.assertGreater(max(sl.waits), 0.9)
+        self.assertTrue(all(0 < w <= 1.2 for w in sl.waits))
+        self.assertGreater(max(sl.waits), 1.0)
+        self.assertGreaterEqual(M.Http().intervals["musicbrainz.org"], 1.2)
 
 
 class DiscogsTests(Base):
@@ -274,6 +275,118 @@ class MergeTests(Base):
                   "Tracklist:", "A1    Lantern  (4:01)", "Format:", "Country:  SE", "Source:   https://musicbrainz.org/release/" + MB_ID,
                   M.INFO_MARKER):
             self.assertIn(s, txt)
+
+
+class MusicBrainzBackoffTests(Base):
+    MB = "https://musicbrainz.org/ws/2/release/?query=x&fmt=json"
+
+    def http(self, web, sleeper=None, cancelled=None, **kw):
+        return M.Http(self.cache, opener=web, sleep=sleeper or (lambda s: None), cancelled=cancelled, **kw)
+
+    def test_user_agent_format(self):
+        self.assertRegex(M.USER_AGENT, r"^tidy-ep/\S+ \( https://github\.com/ioannisgalbos/ep-tidy \)$")
+        w = mb_web()
+        self.engine(w, provider="musicbrainz").lookup(Q)
+        self.assertTrue(w.calls)
+        for url, h in w.calls:
+            self.assertEqual(h["User-Agent"], M.USER_AGENT)
+
+    def test_spacing_between_search_and_details(self):
+        from unittest import mock
+        clock = {"t": 100.0}
+        starts = []
+        web = mb_web()
+
+        def opener(url, headers, timeout):
+            starts.append(clock["t"])
+            clock["t"] += 0.3          # each request itself takes 0.3 s
+            return web(url, headers, timeout)
+
+        def sleeper(s):
+            clock["t"] += s
+
+        with mock.patch.object(M.time, "monotonic", lambda: clock["t"]):
+            e = self.engine(opener, sleeper=sleeper, provider="musicbrainz")
+            info, notes = e.lookup(Q)
+        self.assertIsNotNone(info, notes)
+        self.assertGreaterEqual(len(starts), 2)
+        gaps = [b - a for a, b in zip(starts, starts[1:])]
+        self.assertTrue(all(g >= 1.2 - 1e-9 for g in gaps), gaps)
+
+    def test_503_retries_with_exponential_backoff(self):
+        w = FakeWeb()
+        w.add("musicbrainz.org", status=503, body={}, times=3)
+        for r in mb_web().routes:
+            w.routes.append(r)
+        sl = Sleeper()
+        info, notes = self.engine(w, sleeper=sl, provider="musicbrainz").lookup(Q)
+        self.assertIsNotNone(info, notes)
+        backoffs = [x for x in sl.waits if x >= 1.5]
+        self.assertEqual(backoffs[:3], [1.5, 3.0, 6.0])
+
+    def test_503_gives_up_after_three_retries(self):
+        w = FakeWeb()
+        w.add("musicbrainz.org", status=503, body={})
+        info, notes = self.engine(w, provider="musicbrainz").lookup(Q)
+        self.assertIsNone(info)
+        self.assertEqual(len(w.calls), 4)           # first try + 3 retries
+        self.assertTrue(any("HTTP 503" in n for n in notes), notes)
+
+    def test_retry_after_on_503(self):
+        w = mb_web()
+        w.routes.insert(0, ["musicbrainz.org/ws/2/release/?", 503, {}, {"retry-after": "7"}, 1])
+        sl = Sleeper()
+        info, notes = self.engine(w, sleeper=sl, provider="musicbrainz").lookup(Q)
+        self.assertIsNotNone(info, notes)
+        self.assertIn(7.0, sl.waits)
+
+    def test_503_not_cached(self):
+        w = FakeWeb()
+        w.add("musicbrainz.org", status=503, body={})
+        info, notes = self.engine(w, provider="musicbrainz").lookup(Q)
+        self.assertIsNone(info)
+        cached = [f for r, d, fs in os.walk(self.cache) for f in fs]
+        self.assertEqual(cached, [])
+        w2 = mb_web()
+        info, notes = self.engine(w2, provider="musicbrainz").lookup(Q)   # next run tries again
+        self.assertIsNotNone(info, notes)
+        self.assertGreater(len(w2.calls), 0)
+
+    def test_cancel_during_backoff(self):
+        import threading
+        cancel = threading.Event()
+        w = FakeWeb()
+        w.add("musicbrainz.org", status=503, body={})
+
+        def sleeper(s):
+            if s >= 1.5:
+                cancel.set()           # user presses Cancel while waiting to retry
+
+        h = self.http(w, sleeper=sleeper, cancelled=cancel.is_set)
+        with self.assertRaises(M.FetchError):
+            h.get(self.MB)
+        self.assertEqual(len(w.calls), 1)
+
+    def test_cancel_during_real_sleep_is_quick(self):
+        import threading, time as _t
+        cancel = threading.Event()
+        w = FakeWeb()
+        w.add("musicbrainz.org", status=503, body={})
+        h = M.Http(self.cache, opener=w, cancelled=cancel.is_set)
+        threading.Timer(0.3, cancel.set).start()
+        t0 = _t.monotonic()
+        with self.assertRaises(M.FetchError):
+            h.get(self.MB)
+        self.assertLess(_t.monotonic() - t0, 1.2)   # backoff would have been 1.5 s
+
+    def test_cancelled_lookup_is_only_a_note(self):
+        w = mb_web()
+        e = self.engine(w, provider="musicbrainz")
+        e.http.cancelled = lambda: True
+        info, notes = e.lookup(Q)
+        self.assertIsNone(info)
+        self.assertEqual(w.calls, [])
+        self.assertTrue(any("cancelled" in n for n in notes), notes)
 
 
 if __name__ == "__main__":

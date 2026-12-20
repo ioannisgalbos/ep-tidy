@@ -307,6 +307,26 @@ def pick_title(tag, fn):
         return fn
     return tag
 
+# DJ software (Mixed In Key, Rekordbox, Traktor ...) sometimes appends "<BPM> - <Camelot key>" to the title,
+# e.g. "Juror No. 9 - 124 - 8A". Only a BPM of 50-220 paired with a Camelot key 1A-12B is removed.
+_DJ_BPM = r"(?:5\d|[6-9]\d|1\d\d|2[01]\d|220)"
+_DJ_KEY = r"(?:1[0-2]|[1-9])[ab]"
+_DJ_SEP = r"\s*[-\u2013\u2014/]\s*"
+DJ_SUFFIX_RE = re.compile(
+    r"(?:"
+    r"\s+[\(\[]\s*(?:" + _DJ_BPM + _DJ_SEP + _DJ_KEY + r"|" + _DJ_KEY + _DJ_SEP + _DJ_BPM + r")\s*[\)\]]"
+    r"|\s+[\(\[]?\s*[-\u2013\u2014]\s*(?:" + _DJ_BPM + _DJ_SEP + _DJ_KEY + r"|" + _DJ_KEY + _DJ_SEP + _DJ_BPM + r")\s*[\)\]]?"
+    r")\s*$", re.I)
+
+def strip_dj_suffix(title):
+    """Remove a trailing DJ BPM + Camelot key suffix; never returns an empty title."""
+    t = str(title or "")
+    m = DJ_SUFFIX_RE.search(t)
+    if not m:
+        return title
+    rest = t[:m.start()].rstrip(" -\u2013\u2014").strip()
+    return rest if rest else title
+
 def fix_release_title(title):
     title = re.sub(r"\s*[\[\(]\s*(ep|lp|e\.p\.|single)\s*[\]\)]\s*$",
                    lambda m: " " + m.group(1).replace(".", ""), title, flags=re.I)
@@ -412,7 +432,17 @@ def track_fields(t, idx, multi_disc, flags, info, folder_old):
     rel = clean(info["artist"])
     if not info["va"] and rel and artist and artist != rel and strip_accents(artist) == strip_accents(rel):
         artist = rel
-    title = pick_title(t["title"], fn["title"])
+    if not info["va"] and rel and artist:
+        # "a-inc." vs release artist "a-inc": keep folder and track file names consistent
+        base, sep, feat = artist.partition(" feat. ")
+        rel_base = rel.partition(" feat. ")[0]
+        b_cmp, r_cmp = strip_accents(base).casefold(), strip_accents(rel_base).casefold()
+        if b_cmp != r_cmp and b_cmp.endswith(".") != r_cmp.endswith(".") \
+                and b_cmp.rstrip(".") == r_cmp.rstrip(".") and b_cmp.rstrip("."):
+            # keep the track artist's own capitalisation, only add or drop the trailing dot
+            base = base[:-1].rstrip() if b_cmp.endswith(".") else base + "."
+            artist = base + sep + feat
+    title = strip_dj_suffix(pick_title(t["title"], fn["title"]))
     if not FMT["lowercase"]:
         title = case_clean(title)
     title, x = pull_feat(title)
@@ -532,6 +562,35 @@ def jobs_from_container(d, genre, aclass):
     jobs += group_loose(loose, genre, aclass)
     return jobs
 
+# Album names that belong to a collection rather than to the track's own EP/single.
+COMPILATION_ALBUM_RE = re.compile(
+    r"\b(compilation|compilations|compiled|various|best of|greatest hits|hits|collection|anthology|"
+    r"dj[- ]mix|mixed by|mixtape|sampler|promo cd|podcast|essentials|classics)\b|^va\b", re.I)
+
+def loose_album_mismatch(t):
+    """True when a single loose track's album tag looks like another release (a compilation it was ripped from).
+
+    A remix or EP title rarely shares words with its track titles ("Marek Stolpert From Karaoke To Stardom
+    Remix" on "Impulsion Parasite Remixes Part 2"), so an unrelated album name alone is not enough: the album
+    is only distrusted when it looks like a compilation, the album artist is Various Artists or someone else,
+    or the compilation flag is set.
+    """
+    alb = clean(t["album"])
+    cands = [clean(t["title"]), clean(t["fn"]["title"]), clean(os.path.splitext(os.path.basename(t["path"]))[0])]
+    if any(related(alb, c) for c in cands if c):
+        return False
+    if COMPILATION_ALBUM_RE.search(alb) or t.get("comp"):
+        return True
+    aart = clean(t["albumartist"])
+    if aart:
+        if aart in VA_NAMES:
+            return True
+        art = clean(t["artist"] or t["fn"]["artist"])
+        if art and not related(aart, art.split(" feat. ")[0]):
+            return True
+        return False
+    return False
+
 def group_loose(paths, genre, aclass):
     """Loose tracks get their own release folder; tracks share one only if their tags name the same release."""
     groups = {}
@@ -546,10 +605,7 @@ def group_loose(paths, genre, aclass):
     for ts in groups.values():
         ignore = False
         if len(ts) == 1 and ts[0]["album"]:
-            t = ts[0]
-            alb = clean(t["album"])
-            cands = [clean(t["title"]), clean(t["fn"]["title"]), clean(os.path.splitext(os.path.basename(t["path"]))[0])]
-            ignore = not any(related(alb, c) for c in cands if c)
+            ignore = loose_album_mismatch(ts[0])
         jobs.append(dict(kind="loose", src=None, tracks=ts, genre=genre, aclass=aclass,
                          origins=[t["path"] for t in ts], ignore_album=ignore))
     return jobs

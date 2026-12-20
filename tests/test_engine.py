@@ -323,5 +323,82 @@ class SplitBracketTests(unittest.TestCase):
         self.assertEqual(E.split_bracket("Northgate CD 100"), ("Northgate", "CD 100"))
 
 
+@needs_ffmpeg
+class TagCleanupTests(Base):
+    """Cases from a real run on a small vinyl EP collection (2026-12-20)."""
+
+    def setUp(self):
+        super().setUp()
+        self.src = os.path.join(self.tmp, "MINIMALS")
+        os.makedirs(self.src)
+        # a container folder (release subfolder + loose tracks), like the user's MINIMALS folder
+        mk(os.path.join(self.src, "Other - Thing", "01 - Other - Thing.mp3"), artist="Other", album="Thing", title="Thing")
+        self.dst = os.path.join(self.tmp, "out")
+
+    def run_case(self):
+        return self.run_org(source=self.src, target=self.dst, mode="copy",
+                            formats=FormatSpec.from_preset("label", lowercase=True))
+
+    def test_dj_bpm_camelot_suffix_removed(self):
+        d = os.path.join(self.src, "adultnapper - juror no 9 [am 26] 2007")
+        mk(os.path.join(d, "01-adultnapper_-_juror_no_9.mp3"), artist="Adultnapper", album="Juror No 9",
+           title="Juror No. 9 - 124 - 8A", track=1, year=2007)
+        self.run_case()
+        after = listing(self.dst)
+        self.assertTrue(any(f.endswith("01 - adultnapper - juror no. 9.mp3") for f in after), after)
+
+    def test_dj_suffix_patterns_are_strict(self):
+        from tidy_ep import core
+        for t, want in [("juror no. 9 - 124 - 8a", "juror no. 9"), ("x - 128 - 11B", "x"), ("x (124 - 8A)", "x"),
+                        ("x [124 - 8a]", "x"), ("x - 8a - 124", "x"), ("x - 2008 - 8a", "x - 2008 - 8a"),
+                        ("juror no. 9", "juror no. 9"), ("x - 124", "x - 124"), ("x - 45 - 8a", "x - 45 - 8a"),
+                        ("x - 124 - 13a", "x - 124 - 13a"), ("song - 100 - 8a extra", "song - 100 - 8a extra")]:
+            self.assertEqual(core.strip_dj_suffix(t), want, t)
+
+    def test_artist_trailing_dot_aligned_with_release(self):
+        d = os.path.join(self.src, "a-inc - iron ep [material 012] vinyl 2009")
+        mk(os.path.join(d, "b2 a-inc - folk.mp3"), artist="A-Inc.", albumartist="A-Inc", album="Iron EP",
+           title="Folk", label="Material Series", catalognum="Material012", year=2009)
+        self.run_case()
+        after = listing(self.dst)
+        self.assertIn("material series/a-inc - iron ep [material series material012] 2009/b2 - a-inc - folk.mp3", after)
+
+    def test_artist_trailing_dot_keeps_feat(self):
+        from tidy_ep import core
+        info = dict(artist="a-inc", va=False)
+        t = dict(path="/x/b2 a-inc - folk.mp3", ext=".mp3", artist="A-Inc. feat. Someone", albumartist="A-Inc",
+                 title="Folk", track=0, disc=0, tag_side=None,
+                 fn=dict(side="b2", disc=None, num=None, artist="a-inc", title="folk"), has_tags=True)
+        old = dict(core.FMT)
+        try:
+            core.FMT["lowercase"] = True
+            prefix, artist, title, _ = core.track_fields(t, 1, False, [], info, "")
+        finally:
+            core.FMT.clear(); core.FMT.update(old)
+        self.assertEqual(artist, "a-inc feat. someone")
+
+    def test_loose_remix_keeps_its_ep_album(self):
+        mk(os.path.join(self.src, "dapayk solo - marek stolpert from karaoke to stardom remix.mp3"),
+           artist="Dapayk Solo", title="Marek Stolpert From Karaoke To Stardom Remix",
+           album="Impulsion Parasite Remixes Part 2 Vinyl", track=2)
+        self.run_case()
+        after = listing(self.dst)
+        self.assertTrue(any("impulsion parasite remixes part 2" in f and f.endswith(".mp3") for f in after), after)
+        self.assertNotIn("does not match this track", self.out)
+        self.assertTrue(any(f.endswith("02 - dapayk solo - marek stolpert from karaoke to stardom remix.mp3") for f in after), after)
+
+    def test_loose_track_from_compilation_still_named_after_track(self):
+        mk(os.path.join(self.src, "June Harrow - Dreamer.mp3"), artist="June Harrow", title="Dreamer",
+           album="Some Other Compilation", year=2005)
+        mk(os.path.join(self.src, "Ann Lee - Night.mp3"), artist="Ann Lee", albumartist="Various Artists",
+           title="Night", album="Winter Vibes", year=2004)
+        self.run_case()
+        after = listing(self.dst)
+        self.assertIn("unknown label/june harrow - dreamer/01 - june harrow - dreamer.mp3", after)
+        self.assertNotIn("some other compilation", " ".join(after))
+        self.assertNotIn("winter vibes", " ".join(after))
+        self.assertIn("does not match this track", self.out)
+
+
 if __name__ == "__main__":
     unittest.main()

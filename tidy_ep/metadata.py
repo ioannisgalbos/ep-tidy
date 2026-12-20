@@ -105,15 +105,18 @@ class Http:
     """
     def __init__(self, cache_dir: Optional[str] = None, opener: Optional[Callable] = None,
                  intervals: Optional[Dict[str, float]] = None, sleep: Callable = time.sleep,
-                 timeout: float = 20.0, retries: int = 3, ttl: float = CACHE_TTL):
+                 timeout: float = 20.0, retries: int = 3, ttl: float = CACHE_TTL,
+                 cancelled: Optional[Callable[[], bool]] = None):
         self.cache_dir = cache_dir
         self.opener = opener or _default_opener
-        self.intervals = {"musicbrainz.org": 1.1, "api.discogs.com": 1.05, "coverartarchive.org": 0.5}
+        # MusicBrainz allows one request per second on average; 1.2 s leaves a margin for clock jitter.
+        self.intervals = {"musicbrainz.org": 1.2, "api.discogs.com": 1.05, "coverartarchive.org": 0.5}
         self.intervals.update(intervals or {})
         self.sleep = sleep
         self.timeout = timeout
         self.retries = retries
         self.ttl = ttl
+        self.cancelled = cancelled     # optional callable -> True when the user pressed Cancel
         self._last: Dict[str, float] = {}
         self._lock = threading.Lock()
         self.requests = 0          # network requests actually made (for tests and stats)
@@ -152,16 +155,59 @@ class Http:
         except Exception:
             pass
 
+    def _is_cancelled(self) -> bool:
+        try:
+            return bool(self.cancelled and self.cancelled())
+        except Exception:
+            return False
+
+    def _sleep(self, seconds: float):
+        """Sleep, but stop early (within ~0.1 s) when the run is cancelled."""
+        if seconds <= 0:
+            return
+        if self.cancelled is None or self.sleep is not time.sleep:
+            # injected sleepers (tests) see the full duration in one call
+            self.sleep(seconds)
+            if self._is_cancelled():
+                raise FetchError("cancelled")
+            return
+        end = time.monotonic() + seconds
+        while True:
+            if self._is_cancelled():
+                raise FetchError("cancelled")
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            self.sleep(min(0.1, left))
+
     def _wait(self, host):
         iv = self.intervals.get(host, 0.0)
         with self._lock:
-            now = time.monotonic()
             last = self._last.get(host)
             if last is not None and iv:
-                delay = last + iv - now
+                delay = last + iv - time.monotonic()
                 if delay > 0:
-                    self.sleep(delay)
+                    self._sleep(delay)
+            elif self._is_cancelled():
+                raise FetchError("cancelled")
+            # provisional: updated again when the response arrives, so spacing counts from the end
             self._last[host] = time.monotonic()
+
+    def _done(self, host):
+        with self._lock:
+            self._last[host] = time.monotonic()
+
+    @staticmethod
+    def _backoff(attempt: int, headers) -> float:
+        """Seconds to wait after a 429/5xx: Retry-After if the server sent one, else 1.5 / 3 / 6 s ..."""
+        ra = {k.lower(): v for k, v in (headers or {}).items()}.get("retry-after")
+        try:
+            wait = float(ra) if ra is not None and str(ra).strip() else None
+        except ValueError:
+            wait = None          # HTTP-date form: fall back to our own backoff
+        if wait is None or wait < 0:
+            wait = 1.5 * (2 ** attempt)
+        return min(wait, 60.0)
 
     def get(self, url: str, headers: Optional[Dict[str, str]] = None, kind: str = "json",
             cache: bool = True):
@@ -175,14 +221,19 @@ class Http:
         host = urllib.parse.urlparse(url).hostname or ""
         last_err = "no response"
         for attempt in range(self.retries + 1):
+            if self._is_cancelled():
+                raise FetchError("cancelled")
             self._wait(host)
             try:
                 self.requests += 1
                 status, rh, body = self.opener(url, h, self.timeout)
             except Exception as e:   # network down, DNS, timeout ...
+                self._done(host)
                 last_err = "%s" % e.__class__.__name__
-                self.sleep(min(2 ** attempt, 8))
+                if attempt < self.retries:
+                    self._sleep(min(1.5 * (2 ** attempt), 60.0))
                 continue
+            self._done(host)
             if status == 200:
                 if kind == "json":
                     try:
@@ -199,13 +250,10 @@ class Http:
                     self._cache_put(url, kind, {"__notfound__": True})
                 return None
             if status in (429, 500, 502, 503, 504):
-                ra = {k.lower(): v for k, v in (rh or {}).items()}.get("retry-after")
-                try:
-                    wait = float(ra) if ra is not None else 2.0 * (attempt + 1)
-                except ValueError:
-                    wait = 2.0 * (attempt + 1)
+                # transient: retried with backoff and never written to the cache
                 last_err = "HTTP %d" % status
-                self.sleep(min(wait, 60.0))
+                if attempt < self.retries:
+                    self._sleep(self._backoff(attempt, rh))
                 continue
             if status in (401, 403):
                 raise FetchError("%s refused the request (HTTP %d)%s" % (

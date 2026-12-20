@@ -214,6 +214,8 @@ class Organizer:
         self.meta: Optional[MetadataEngine] = None
         if opts.metadata.enabled:
             self.meta = MetadataEngine(opts.metadata, os.path.join(self.conf_dir, "cache"), http=http, log=log)
+            if self.meta.http.cancelled is None:
+                self.meta.http.cancelled = self.cancel.is_set   # Cancel also cuts short rate-limit / retry waits
         self.ops: List[dict] = []
         self.stats: Counter = Counter()
         self.taken_dirs: set = set()

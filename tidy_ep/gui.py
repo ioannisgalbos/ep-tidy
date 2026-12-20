@@ -1,0 +1,454 @@
+"""tidy-ep app window (tkinter / ttk; nothing extra to install).
+
+All decisions live in gui_model.AppController; this file only draws widgets and forwards clicks.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import webbrowser
+
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog, messagebox
+except ImportError:   # pragma: no cover - depends on the Python build
+    tk = None
+
+from . import __version__
+from . import config as cfg
+from .config import MODES
+from .formats import FIELDS, PRESETS
+from .gui_model import AppController, ChipRow, HELP_TEXT, LARGE_NOTE, SEPARATORS, GROUPS
+from .metadata import PROVIDERS, TAG_FIELDS
+
+PAD = 6
+ROW_HELP = {
+    "hierarchy": "Folder levels inside your music folder (one folder per chip, left = top level).",
+    "release": "Name of each release folder.",
+    "track": "Name of each track file (the extension is kept).",
+}
+ROW_TITLE = {"hierarchy": "Folders", "release": "Release folder name", "track": "Track file name"}
+
+
+class ChipEditor(ttk.Frame):
+    """A row of chips with move / swap / remove / add controls and a raw text field."""
+
+    def __init__(self, master, row: ChipRow, on_change):
+        super().__init__(master)
+        self.row = row
+        self.on_change = on_change
+        ttk.Label(self, text=ROW_HELP[row.kind], foreground="#555").grid(row=0, column=0, columnspan=2, sticky="w")
+        self.chips = ttk.Frame(self)
+        self.chips.grid(row=1, column=0, columnspan=2, sticky="we", pady=(2, 2))
+        bar = ttk.Frame(self)
+        bar.grid(row=2, column=0, sticky="w")
+        self.b_left = ttk.Button(bar, text="\u25c0", width=3, command=lambda: self._do(self.row.move(-1)))
+        self.b_right = ttk.Button(bar, text="\u25b6", width=3, command=lambda: self._do(self.row.move(1)))
+        self.b_swap = ttk.Button(bar, text="Swap", width=6, command=lambda: self._do(self.row.swap()))
+        self.b_del = ttk.Button(bar, text="\u2715", width=3, command=lambda: self._do(self.row.remove()))
+        for i, b in enumerate((self.b_left, self.b_right, self.b_swap, self.b_del)):
+            b.grid(row=0, column=i, padx=(0, 2))
+        add = ttk.Menubutton(bar, text="+ Add")
+        menu = tk.Menu(add, tearoff=False)
+        for f in row.allowed:
+            menu.add_command(label="%-8s  %s" % (f, FIELDS[f]), command=lambda f=f: self._do(self.row.add_field(f)))
+        if row.kind != "hierarchy":
+            menu.add_separator()
+            for sep, label in SEPARATORS:
+                menu.add_command(label="separator: " + label, command=lambda s=sep: self._do(self.row.add_separator(s)))
+            menu.add_separator()
+            for tpl, label in GROUPS:
+                menu.add_command(label="group: " + label, command=lambda t=tpl: self._do(self.row.add_group(t)))
+        add["menu"] = menu
+        add.grid(row=0, column=4, padx=(6, 0))
+        ttk.Label(bar, text="  click = select, shift-click two chips = Swap", foreground="#777").grid(row=0, column=5)
+        self.var = tk.StringVar(value=row.template())
+        ent = ttk.Entry(self, textvariable=self.var)
+        ent.grid(row=3, column=0, columnspan=2, sticky="we", pady=(3, 0))
+        ent.bind("<Return>", self._typed)
+        ent.bind("<FocusOut>", self._typed)
+        self.err = ttk.Label(self, text="", foreground="#b00020")
+        self.err.grid(row=4, column=0, columnspan=2, sticky="w")
+        self.columnconfigure(0, weight=1)
+        self.refresh()
+
+    def _typed(self, _evt=None):
+        if self.var.get() != self.row.template():
+            self.row.set_template(self.var.get())
+            self.refresh()
+            self.on_change()
+
+    def _do(self, changed):
+        self.refresh()
+        if changed:
+            self.on_change()
+
+    def _click(self, i, event):
+        self.row.select(i, add=bool(event.state & 0x0001))
+        self.refresh()
+
+    def refresh(self):
+        for w in self.chips.winfo_children():
+            w.destroy()
+        labels = self.row.labels()
+        if not labels:
+            ttk.Label(self.chips, text="(none: everything in one folder)" if self.row.kind == "hierarchy" else "(empty)",
+                      foreground="#777").pack(side="left")
+        for i, lab in enumerate(labels):
+            if self.row.kind == "hierarchy" and i:
+                ttk.Label(self.chips, text="/").pack(side="left")
+            sel = i in self.row.selected
+            tok = self.row.tokens[i]
+            style = "Sel.Chip.TLabel" if sel else ("Sep.Chip.TLabel" if tok.kind == "text" else "Chip.TLabel")
+            w = ttk.Label(self.chips, text=" %s " % lab, style=style, cursor="hand2")
+            w.pack(side="left", padx=1)
+            w.bind("<Button-1>", lambda e, i=i: self._click(i, e))
+        if self.var.get() != self.row.template():
+            self.var.set(self.row.template())
+        p = self.row.problem()
+        self.err.configure(text=p or "")
+        one = len(self.row.selected) == 1
+        for b, ok in ((self.b_left, one), (self.b_right, one), (self.b_swap, len(self.row.selected) == 2),
+                      (self.b_del, bool(self.row.selected))):
+            b.state(["!disabled"] if ok else ["disabled"])
+
+
+class App:
+    def __init__(self, root, controller: AppController):
+        self.root = root
+        self.c = controller
+        s = self.c.s
+        root.title("tidy-ep %s - music collection organiser" % __version__)
+        root.minsize(980, 680)
+        self._styles()
+        outer = ttk.Frame(root, padding=PAD * 2)
+        outer.pack(fill="both", expand=True)
+        head = ttk.Frame(outer)
+        head.pack(fill="x")
+        ttk.Label(head, text="tidy-ep", style="Title.TLabel").pack(side="left")
+        ttk.Label(head, text="   1. pick folders  \u2192  2. choose a layout  \u2192  3. (optional) metadata  \u2192  4. Dry Run, then Organise",
+                  foreground="#444").pack(side="left")
+        ttk.Button(head, text="How it works", command=self.show_help).pack(side="right")
+
+        body = ttk.Panedwindow(outer, orient="horizontal")
+        body.pack(fill="both", expand=True, pady=(PAD, 0))
+        left = ttk.Notebook(body)
+        right = ttk.Frame(body)
+        body.add(left, weight=3)
+        body.add(right, weight=2)
+
+        # ---------------------------------------------------------- 1 folders
+        tab = ttk.Frame(left, padding=PAD * 2)
+        left.add(tab, text=" 1  Folders ")
+        self.v_source = tk.StringVar(value=s.source)
+        self.v_target = tk.StringVar(value=s.target)
+        self.v_mode = tk.StringVar(value=s.mode)
+        self.v_skip = tk.StringVar(value=", ".join(s.skip))
+        ttk.Label(tab, text="Music folder to organise").grid(row=0, column=0, sticky="w")
+        ttk.Entry(tab, textvariable=self.v_source).grid(row=1, column=0, sticky="we")
+        ttk.Button(tab, text="Choose\u2026", command=lambda: self.pick(self.v_source)).grid(row=1, column=1, padx=(PAD, 0))
+        ttk.Label(tab, text="What should happen?").grid(row=2, column=0, sticky="w", pady=(PAD * 2, 0))
+        for i, (k, label) in enumerate(MODES.items()):
+            ttk.Radiobutton(tab, text=label, value=k, variable=self.v_mode, command=self.changed).grid(row=3 + i, column=0, sticky="w")
+        ttk.Label(tab, text="Target folder (for copy / move)").grid(row=6, column=0, sticky="w", pady=(PAD, 0))
+        self.e_target = ttk.Entry(tab, textvariable=self.v_target)
+        self.e_target.grid(row=7, column=0, sticky="we")
+        self.b_target = ttk.Button(tab, text="Choose\u2026", command=lambda: self.pick(self.v_target))
+        self.b_target.grid(row=7, column=1, padx=(PAD, 0))
+        ttk.Label(tab, text="Leave these folders alone (comma separated names)").grid(row=8, column=0, sticky="w", pady=(PAD * 2, 0))
+        ttk.Entry(tab, textvariable=self.v_skip).grid(row=9, column=0, sticky="we")
+        self.v_tags = tk.BooleanVar(value=s.write_tags)
+        self.v_junk = tk.BooleanVar(value=s.clean_junk)
+        ttk.Checkbutton(tab, text="Write tags to the files (artist, release, label, catno, year, genre)", variable=self.v_tags,
+                        command=self.changed).grid(row=10, column=0, sticky="w", pady=(PAD * 2, 0))
+        ttk.Checkbutton(tab, text="Clear out junk files (.DS_Store, Thumbs.db ...) into the undo stash", variable=self.v_junk,
+                        command=self.changed).grid(row=11, column=0, sticky="w")
+        ttk.Label(tab, text="Copy is the safest choice for a first try: your originals stay exactly as they are.",
+                  foreground="#555", wraplength=480).grid(row=12, column=0, columnspan=2, sticky="w", pady=(PAD * 2, 0))
+        tab.columnconfigure(0, weight=1)
+        for v in (self.v_source, self.v_target, self.v_skip):
+            v.trace_add("write", lambda *a: self.changed())
+
+        # ---------------------------------------------------------- 2 layout
+        tab = ttk.Frame(left, padding=PAD * 2)
+        left.add(tab, text=" 2  Layout ")
+        top = ttk.Frame(tab)
+        top.pack(fill="x")
+        ttk.Label(top, text="Start from a preset:").pack(side="left")
+        self.preset_names = {p.name: k for k, p in PRESETS.items()}
+        self.v_preset = tk.StringVar(value=PRESETS[s.preset].name if s.preset in PRESETS else "Custom")
+        cb = ttk.Combobox(top, textvariable=self.v_preset, values=list(self.preset_names), state="readonly", width=32)
+        cb.pack(side="left", padx=PAD)
+        cb.bind("<<ComboboxSelected>>", self.preset_chosen)
+        self.v_lower = tk.BooleanVar(value=s.lowercase)
+        ttk.Checkbutton(top, text="all lowercase", variable=self.v_lower, command=self.changed).pack(side="left", padx=PAD)
+        self.editors = {}
+        for kind in ("hierarchy", "release", "track"):
+            lf = ttk.LabelFrame(tab, text=ROW_TITLE[kind], padding=PAD)
+            lf.pack(fill="x", pady=(PAD, 0))
+            ed = ChipEditor(lf, self.c.rows[kind], self.changed)
+            ed.pack(fill="x")
+            self.editors[kind] = ed
+        ttk.Label(tab, text="Empty fields disappear cleanly (no empty [ ] or dangling dashes). A folder level with no value "
+                            "becomes e.g. 'unknown label'.", foreground="#555", wraplength=520).pack(anchor="w", pady=(PAD, 0))
+
+        # ---------------------------------------------------------- 3 metadata
+        tab = ttk.Frame(left, padding=PAD * 2)
+        left.add(tab, text=" 3  Metadata ")
+        self.v_meta = tk.BooleanVar(value=s.metadata_enabled)
+        ttk.Checkbutton(tab, text="Look releases up online (Discogs / MusicBrainz)", variable=self.v_meta,
+                        command=self.changed, style="Big.TCheckbutton").grid(row=0, column=0, columnspan=3, sticky="w")
+        self.meta_widgets = []
+        def add(w, **grid):
+            w.grid(**grid)
+            self.meta_widgets.append(w)
+            return w
+        add(ttk.Label(tab, text="Source"), row=1, column=0, sticky="w", pady=(PAD, 0))
+        self.prov_names = {v: k for k, v in PROVIDERS.items()}
+        self.v_prov = tk.StringVar(value=PROVIDERS.get(s.provider, PROVIDERS["both"]))
+        pc = add(ttk.Combobox(tab, textvariable=self.v_prov, values=list(self.prov_names), state="readonly", width=36),
+                 row=1, column=1, columnspan=2, sticky="w", pady=(PAD, 0))
+        pc.bind("<<ComboboxSelected>>", lambda e: self.changed())
+        add(ttk.Label(tab, text="Discogs token"), row=2, column=0, sticky="w")
+        self.v_token = tk.StringVar(value=s.discogs_token)
+        add(ttk.Entry(tab, textvariable=self.v_token, show="\u2022", width=38), row=2, column=1, sticky="w")
+        add(ttk.Button(tab, text="Get one", command=lambda: webbrowser.open("https://www.discogs.com/settings/developers")),
+            row=2, column=2, sticky="w", padx=(PAD, 0))
+        add(ttk.Label(tab, text="Optional. MusicBrainz works without one. The token is stored only on this Mac "
+                                "(readable by you alone).", foreground="#555", wraplength=480),
+            row=3, column=0, columnspan=3, sticky="w")
+        self.v_token.trace_add("write", lambda *a: self.changed())
+        add(ttk.Label(tab, text="What to fetch", style="Bold.TLabel"), row=4, column=0, sticky="w", pady=(PAD * 2, 0))
+        self.v_ftags = tk.BooleanVar(value=s.fetch_tags)
+        add(ttk.Checkbutton(tab, text="Release tags - fill in what is missing:", variable=self.v_ftags, command=self.changed),
+            row=5, column=0, columnspan=3, sticky="w")
+        ff = add(ttk.Frame(tab), row=6, column=0, columnspan=3, sticky="w", padx=(24, 0))
+        self.v_fields = {}
+        for i, f in enumerate(TAG_FIELDS):
+            v = tk.BooleanVar(value=f in s.tag_fields)
+            self.v_fields[f] = v
+            cbx = ttk.Checkbutton(ff, text=f, variable=v, command=self.changed)
+            cbx.grid(row=0, column=i, padx=(0, PAD))
+            self.meta_widgets.append(cbx)
+        self.v_over = tk.BooleanVar(value=s.overwrite_tags)
+        add(ttk.Checkbutton(tab, text="Also replace existing tags when the match is almost certain", variable=self.v_over,
+                            command=self.changed), row=7, column=0, columnspan=3, sticky="w", padx=(24, 0))
+        self.v_cover = tk.BooleanVar(value=s.fetch_cover)
+        add(ttk.Checkbutton(tab, text="Release artwork - save cover.jpg when a release has none", variable=self.v_cover,
+                            command=self.changed), row=8, column=0, columnspan=3, sticky="w", pady=(PAD, 0))
+        self.v_imgs = tk.BooleanVar(value=s.extra_images)
+        add(ttk.Checkbutton(tab, text="Extra images too (back cover, labels ...) as artwork-02.jpg ...", variable=self.v_imgs,
+                            command=self.changed), row=9, column=0, columnspan=3, sticky="w", padx=(24, 0))
+        self.v_info = tk.BooleanVar(value=s.write_info)
+        add(ttk.Checkbutton(tab, text="Release info file - write info.txt (label, catno, year, genre, tracklist, link)",
+                            variable=self.v_info, command=self.changed), row=10, column=0, columnspan=3, sticky="w", pady=(PAD, 0))
+        add(ttk.Label(tab, text="Matches are scored; a doubtful match is ignored rather than written. Results are cached, "
+                                "so the real run after a Dry Run does not look everything up again. Online lookups are "
+                                "limited to about one per second, which is what makes big collections slow.",
+                      foreground="#555", wraplength=480), row=11, column=0, columnspan=3, sticky="w", pady=(PAD * 2, 0))
+
+        # ---------------------------------------------------------- preview
+        pf = ttk.LabelFrame(right, text="Preview (example releases)", padding=PAD)
+        pf.pack(fill="both", expand=True)
+        ttk.Label(pf, text="Before").pack(anchor="w")
+        self.t_before = tk.Text(pf, height=9, wrap="none", font=self.mono, relief="flat", background="#f6f6f6")
+        self.t_before.pack(fill="x")
+        ttk.Label(pf, text="After").pack(anchor="w", pady=(PAD, 0))
+        self.t_after = tk.Text(pf, height=18, wrap="none", font=self.mono, relief="flat", background="#eef6ee")
+        self.t_after.pack(fill="both", expand=True)
+
+        # ---------------------------------------------------------- run bar
+        runf = ttk.Frame(outer)
+        runf.pack(fill="x", pady=(PAD, 0))
+        ttk.Label(runf, text=LARGE_NOTE, foreground="#8a5a00", wraplength=940).pack(anchor="w")
+        bar = ttk.Frame(outer)
+        bar.pack(fill="x", pady=(PAD, 0))
+        self.b_dry = ttk.Button(bar, text="Preview (Dry Run)", command=lambda: self.start(True), style="Accent.TButton")
+        self.b_run = ttk.Button(bar, text="Organise now", command=lambda: self.start(False))
+        self.b_cancel = ttk.Button(bar, text="Cancel", command=self.cancel)
+        self.b_undo = ttk.Button(bar, text="Undo last run", command=self.undo)
+        for b in (self.b_dry, self.b_run, self.b_cancel, self.b_undo):
+            b.pack(side="left", padx=(0, PAD))
+        self.v_status = tk.StringVar(value="Ready. Start with a Dry Run.")
+        ttk.Label(bar, textvariable=self.v_status).pack(side="left", padx=PAD)
+        self.pb = ttk.Progressbar(outer, mode="determinate")
+        self.pb.pack(fill="x", pady=(PAD, 0))
+        lf = ttk.Frame(outer)
+        lf.pack(fill="both", expand=False, pady=(PAD, 0))
+        self.t_log = tk.Text(lf, height=10, wrap="none", font=self.mono)
+        sb = ttk.Scrollbar(lf, command=self.t_log.yview)
+        self.t_log.configure(yscrollcommand=sb.set)
+        self.t_log.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+        self.c.listeners.append(self.refresh_preview)
+        self.changed()
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        self.root.after(100, self.poll)
+
+    # ------------------------------------------------------------------ helpers
+    def _styles(self):
+        st = ttk.Style(self.root)
+        self.mono = ("Menlo", 11) if sys.platform == "darwin" else ("DejaVu Sans Mono", 9)
+        st.configure("Title.TLabel", font=("Helvetica", 18, "bold"))
+        st.configure("Bold.TLabel", font=("Helvetica", 12, "bold"))
+        st.configure("Chip.TLabel", background="#dde8f7", foreground="#123", padding=(6, 3), relief="ridge")
+        st.configure("Sep.Chip.TLabel", background="#eeeeee", foreground="#555", padding=(4, 3), relief="ridge")
+        st.configure("Sel.Chip.TLabel", background="#2b6fd6", foreground="white", padding=(6, 3), relief="ridge")
+
+    def pick(self, var):
+        d = filedialog.askdirectory(initialdir=os.path.expanduser(var.get() or "~"), mustexist=False)
+        if d:
+            var.set(d)
+
+    def collect(self):
+        s = self.c.s
+        s.source = self.v_source.get().strip()
+        s.target = self.v_target.get().strip()
+        s.mode = self.v_mode.get()
+        s.skip = [x.strip() for x in self.v_skip.get().split(",") if x.strip()]
+        s.write_tags = self.v_tags.get()
+        s.clean_junk = self.v_junk.get()
+        s.lowercase = self.v_lower.get()
+        s.metadata_enabled = self.v_meta.get()
+        s.provider = self.prov_names.get(self.v_prov.get(), "both")
+        s.discogs_token = self.v_token.get().strip()
+        s.fetch_tags = self.v_ftags.get()
+        s.tag_fields = [f for f, v in self.v_fields.items() if v.get()]
+        s.overwrite_tags = self.v_over.get()
+        s.fetch_cover = self.v_cover.get()
+        s.extra_images = self.v_imgs.get()
+        s.write_info = self.v_info.get()
+
+    def changed(self):
+        self.collect()
+        st = ["!disabled"] if self.v_mode.get() != "inplace" else ["disabled"]
+        self.e_target.state(st)
+        self.b_target.state(st)
+        for w in self.meta_widgets:
+            try:
+                w.state(["!disabled"] if self.v_meta.get() else ["disabled"])
+            except (AttributeError, tk.TclError):
+                pass
+        self.v_preset.set(PRESETS[self.c.s.preset].name if self.c.s.preset in PRESETS else "Custom")
+        self.refresh_preview()
+
+    def refresh_preview(self):
+        before, after = self.c.preview()
+        for t, txt in ((self.t_before, before), (self.t_after, after)):
+            t.configure(state="normal")
+            t.delete("1.0", "end")
+            t.insert("1.0", txt)
+            t.configure(state="disabled")
+        self.set_running(self.c.running)
+
+    def preset_chosen(self, _e=None):
+        key = self.preset_names.get(self.v_preset.get())
+        if key:
+            self.c.apply_preset(key)
+            for ed in self.editors.values():
+                ed.refresh()
+            self.changed()
+
+    def set_running(self, running):
+        for b in (self.b_dry, self.b_run, self.b_undo):
+            b.state(["disabled"] if running else ["!disabled"])
+        self.b_cancel.state(["!disabled"] if running else ["disabled"])
+
+    def log(self, line):
+        self.t_log.insert("end", line + "\n")
+        self.t_log.see("end")
+
+    # ------------------------------------------------------------------ actions
+    def start(self, dry):
+        for ed in self.editors.values():
+            ed._typed()
+        self.collect()
+        probs = self.c.problems()
+        if probs:
+            messagebox.showwarning("tidy-ep", "Please fix this first:\n\n" + "\n".join(probs))
+            return
+        if not dry:
+            s = self.c.s
+            what = {"inplace": "rename and rearrange the music inside\n%s" % s.source,
+                    "copy": "copy the music from\n%s\ninto\n%s\n(your originals stay untouched)" % (s.source, s.target),
+                    "move": "MOVE the music from\n%s\ninto\n%s" % (s.source, s.target)}[s.mode]
+            if not messagebox.askyesno("Organise now?", "tidy-ep will %s.\n\nDid you check the Dry Run first? "
+                                       "Every change is recorded, so you can undo it afterwards.\n\nContinue?" % what):
+                return
+        self.t_log.delete("1.0", "end")
+        self.pb.configure(value=0, maximum=1)
+        if self.c.start(dry):
+            self.v_status.set("Dry run: looking for releases ..." if dry else "Working: looking for releases ...")
+            self.set_running(True)
+
+    def cancel(self):
+        self.c.cancel()
+        self.v_status.set("Cancelling - finishing the current release first ...")
+
+    def undo(self):
+        if not messagebox.askyesno("Undo last run?", "Put the files of the last real run back where they were?\n"
+                                   "(Tag changes are not undone.)"):
+            return
+        self.t_log.delete("1.0", "end")
+        self.c.undo_last()
+
+    def show_help(self):
+        w = tk.Toplevel(self.root)
+        w.title("How tidy-ep works")
+        t = tk.Text(w, width=96, height=30, wrap="word", padx=12, pady=12)
+        t.insert("1.0", HELP_TEXT)
+        t.configure(state="disabled")
+        t.pack(fill="both", expand=True)
+        ttk.Button(w, text="Close", command=w.destroy).pack(pady=PAD)
+
+    def poll(self):
+        for ev in self.c.drain():
+            kind = ev[0]
+            if kind == "log":
+                self.log(ev[1])
+            elif kind == "progress":
+                done, total, label = ev[1], ev[2], ev[3]
+                self.pb.configure(maximum=max(total, 1), value=done)
+                self.v_status.set(self.c.eta_text(done, total) + (("  \u00b7  " + label[:60]) if label and done < total else ""))
+            elif kind == "done":
+                res = ev[1]
+                st = res.stats
+                self.v_status.set("%s: %d to change, %d already in place, %d failed%s" % (
+                    "Cancelled" if res.cancelled else "Done", st["changed"], st["unchanged"], st["failed"],
+                    "" if not res.undo_file else "  \u00b7  undo available"))
+                self.set_running(False)
+            elif kind == "error":
+                self.set_running(False)
+                self.v_status.set("Stopped")
+                messagebox.showerror("tidy-ep", ev[1])
+            elif kind == "undone":
+                self.v_status.set("Undo finished" if ev[1] == 0 else "Undo finished with problems - see the log")
+        self.root.after(100, self.poll)
+
+    def close(self):
+        if self.c.running and not messagebox.askyesno("Quit?", "A run is still going. Stop after the current release and quit?"):
+            return
+        self.c.cancel()
+        self.collect()
+        self.c.save()
+        self.root.destroy()
+
+
+def main(argv=None) -> int:
+    if tk is None:
+        print("tidy-ep: this Python has no tkinter. On macOS: brew install python-tk  (or use the python.org installer),\n"
+              "then run ./install.sh again. The command line works without it: tidy-ep --help", file=sys.stderr)
+        return 1
+    try:
+        root = tk.Tk()
+    except tk.TclError as e:
+        print("tidy-ep: cannot open a window (%s). The command line works without one: tidy-ep --help" % e, file=sys.stderr)
+        return 1
+    App(root, AppController())
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

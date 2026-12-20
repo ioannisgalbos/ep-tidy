@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""tidy-ep launcher: runs tidy-ep straight from a git checkout (no install needed).
+
+The real code lives in the tidy_ep package next to this file. If this Python lacks mutagen /
+mediafile, the launcher re-runs itself with $EP_PYTHON, "python" in the config, the tidy-ep
+installer's environment, or Homebrew's beets Python, whichever has them.
+"""
+import json, os, subprocess, sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+def _have_deps():
+    try:
+        import mutagen, mediafile  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+def _ensure_deps():
+    if _have_deps() or os.environ.get("EP_REEXEC"):
+        return
+    cands = [os.environ.get("EP_PYTHON")]
+    for conf in (os.environ.get("EP_CONFIG") or "~/.config/ep-import/config.json", "~/.config/tidy-ep/config.json"):
+        try:
+            with open(os.path.expanduser(conf)) as fh:
+                cands.append(json.load(fh).get("python"))
+        except Exception:
+            pass
+    cands += ["~/.local/share/tidy-ep/venv/bin/python",
+              "/opt/homebrew/opt/beets/libexec/bin/python3", "/usr/local/opt/beets/libexec/bin/python3"]
+    for c in cands:
+        if not c:
+            continue
+        c = os.path.expanduser(c)
+        if os.path.isfile(c) and os.access(c, os.X_OK) and os.path.abspath(c) != os.path.abspath(sys.executable):
+            try:
+                ok = subprocess.run([c, "-c", "import mutagen, mediafile"], capture_output=True).returncode == 0
+            except OSError:
+                ok = False
+            if ok:
+                os.environ["EP_REEXEC"] = "1"
+                os.execv(c, [c, os.path.abspath(__file__)] + sys.argv[1:])
+
+_ensure_deps()
+from tidy_ep.cli import main
+
+if __name__ == "__main__":
+    sys.exit(main())

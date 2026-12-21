@@ -176,19 +176,22 @@ cd tidy-ep
 ### Option 3: Homebrew
 
 If you use [Homebrew](https://brew.sh), you can install tidy-ep from the
-[ioannisgalbos/homebrew-tap](https://github.com/ioannisgalbos/homebrew-tap) tap. The
-`--no-quarantine` flag skips the download quarantine flag, so tidy-ep opens without a
-Gatekeeper warning:
+[ioannisgalbos/homebrew-tap](https://github.com/ioannisgalbos/homebrew-tap) tap:
 
 ```sh
-brew install --cask --no-quarantine ioannisgalbos/tap/tidy-ep
+brew install --cask ioannisgalbos/tap/tidy-ep
 ```
 
 To update later:
 
 ```sh
-brew upgrade --cask --no-quarantine ioannisgalbos/tap/tidy-ep
+brew upgrade --cask tidy-ep
 ```
+
+The first time you open tidy-ep after installing with Homebrew, macOS may show the same Gatekeeper
+message as for the .dmg. Use the same one-time step: open **System Settings → Privacy & Security**,
+scroll down and click **Open Anyway** next to the tidy-ep message. Or run
+`xattr -cr /Applications/tidy-ep.app` once in Terminal.
 
 ### What the installer does
 
@@ -221,7 +224,7 @@ git pull
 
 ```sh
 # installed with Homebrew
-brew upgrade --cask --no-quarantine ioannisgalbos/tap/tidy-ep
+brew upgrade --cask tidy-ep
 ```
 
 ### Update notifications

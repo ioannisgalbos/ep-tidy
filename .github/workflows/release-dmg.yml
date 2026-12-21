@@ -85,6 +85,8 @@ jobs:
           test -s "$APP/Contents/Info.plist"
           test -s "$APP/Contents/Resources/Credits.html"
           test -s "$APP/Contents/Resources/tidy-ep.icns"
+          # The bundle must keep an intact ad-hoc signature seal (otherwise macOS says "damaged").
+          codesign --verify --deep --strict --verbose=2 "$APP"
           python - <<'PY'
           import plistlib
           with open("dist/tidy-ep.app/Contents/Info.plist", "rb") as fh:

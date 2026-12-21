@@ -6,7 +6,8 @@
 
 Runs on macOS (a local Mac or a GitHub Actions macOS runner) and needs PyInstaller
 (pip install pyinstaller). The .app bundles Python, Tk and tidy-ep's dependencies, so people who
-install from the .dmg do not need Python. The result is not code-signed or notarized.
+install from the .dmg do not need Python. The result is ad-hoc signed (not signed with an Apple
+Developer ID certificate and not notarized).
 
 Output next to each other in --out-dir:
     tidy-ep-<version>-macos-<arch>.dmg
@@ -127,6 +128,22 @@ def patch_info_plist(plist_path: Path, version: str, name: str = APP_NAME) -> di
     return info
 
 
+def codesign_app(app_path: Path) -> Path:
+    """Ad-hoc sign tidy-ep.app again and check the seal.
+
+    PyInstaller ad-hoc signs the bundle it builds, but patching Info.plist and adding
+    Credits.html afterwards breaks that seal. On Apple Silicon macOS then treats the
+    downloaded app as damaged ("tidy-ep is damaged and can't be opened", only Cancel /
+    Move to Bin, no Open Anyway). Re-signing after the last change to the bundle restores
+    a valid seal, so Gatekeeper shows the normal "unidentified developer" message that can
+    be allowed in System Settings -> Privacy & Security -> Open Anyway.
+    """
+    app_path = Path(app_path)
+    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app_path)], check=True)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app_path)], check=True)
+    return app_path
+
+
 def stage_dmg_folder(app: Path, staging: Path) -> Path:
     """Copy tidy-ep.app into *staging* next to an 'Applications -> /Applications' symlink."""
     staging = Path(staging)
@@ -197,6 +214,9 @@ def main(argv=None) -> int:
         shutil.copyfile(credits, res / "Credits.html")
         if not (res / (APP_NAME + ".icns")).is_file():
             shutil.copyfile(icns, res / (APP_NAME + ".icns"))
+
+        # The bundle was modified after PyInstaller signed it: seal it again before packaging.
+        codesign_app(app)
 
         staging = work / "staging"
         stage_dmg_folder(app, staging)

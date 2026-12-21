@@ -60,7 +60,22 @@ def _png(width: int, height: int, rows) -> bytes:
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
-ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+def assets_dir() -> str:
+    """Folder holding the bundled icon PNGs.
+
+    Normal install: next to this module (tidy_ep/assets). Inside a PyInstaller bundle (the
+    standalone tidy-ep.app from the .dmg) data files live under sys._MEIPASS, so look there first.
+    """
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+    meipass = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and meipass:
+        frozen = os.path.join(meipass, "tidy_ep", "assets")
+        if os.path.isdir(frozen) or not os.path.isdir(here):
+            return frozen
+    return here
+
+
+ASSETS = assets_dir()
 ICON_FILES = {128: "icon-128.png", 512: "icon.png", 1024: "icon-1024.png"}
 
 

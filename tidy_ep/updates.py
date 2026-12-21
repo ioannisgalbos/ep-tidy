@@ -34,6 +34,17 @@ DEFAULT_FREQUENCY = "weekly"
 FREQUENCY_LABELS = {"daily": "Daily", "weekly": "Weekly", "monthly": "Monthly", "never": "Never"}
 FREQUENCY_SECONDS = {"daily": 86_400, "weekly": 604_800, "monthly": 2_592_000}
 
+DMG_UPDATE_NOTE = ("Download the latest .dmg from the GitHub Release page and drag tidy-ep.app to Applications.")
+
+
+def is_frozen_app() -> bool:
+    """True when tidy-ep runs from a frozen bundle (the standalone tidy-ep.app installed from the .dmg).
+
+    Such a copy was not installed by install.sh, so it must not be updated by running install.sh.
+    """
+    return bool(getattr(sys, "frozen", False))
+
+
 _VERSION_RE = re.compile(r"\d+(?:\.\d+)*")
 
 
@@ -260,6 +271,11 @@ def _short_error(e) -> str:
 def relaunch_command() -> list:
     """How to start a fresh tidy-ep: the installed .app on macOS, otherwise this Python running the GUI."""
     if sys.platform == "darwin":
+        if is_frozen_app():
+            exe = Path(sys.executable or "").resolve()
+            for parent in exe.parents:
+                if parent.suffix == ".app":
+                    return ["open", "-n", str(parent)]
         app_path = Path.home() / "Applications" / "tidy-ep.app"
         if app_path.exists():
             return ["open", "-n", str(app_path)]

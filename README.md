@@ -122,16 +122,43 @@ All names in this README are made up.
 
 ## Install (macOS)
 
+There are two ways to install tidy-ep on a Mac.
+
+### Option 1: macOS `.dmg` installer (drag and drop, no Terminal needed)
+
+1. Open the [latest release on GitHub](https://github.com/ioannisgalbos/tidy-ep/releases/latest) and download
+   the `.dmg` for your Mac: `tidy-ep-<version>-macos-arm64.dmg` for Apple Silicon (M1, M2, M3, M4 ...)
+   or `tidy-ep-<version>-macos-x86_64.dmg` for Intel Macs.
+2. Open the `.dmg` and drag **tidy-ep.app** onto the **Applications** folder.
+3. Open tidy-ep from Applications, Spotlight or Launchpad.
+
+The `.dmg` includes Python and everything else tidy-ep needs, so you do not have to install Python.
+It is not signed with an Apple Developer certificate yet, so the first time you open tidy-ep, macOS may
+say it cannot verify the developer. That is expected: click **Done**, then open **System Settings →
+Privacy & Security**, scroll down and click **Open Anyway** next to the tidy-ep message, and confirm with
+**Open Anyway**. You only need to do this once. (On older macOS versions you can instead right-click
+tidy-ep.app and choose **Open**.)
+
+To update a `.dmg` install, download the new `.dmg` from the release page and drag tidy-ep.app to
+Applications again, replacing the old one. Your settings are kept. The **Check for Updates** window
+in a `.dmg` install points you to the release page instead of offering **Update Now**.
+
+### Option 2: one-line Terminal install (`install.sh`)
+
+This option never shows a Gatekeeper warning, because the app is built on your own Mac. It installs both
+**tidy-ep.app** and the `tidy-ep` Terminal command, and it supports the one-click **Update Now** button
+inside the app.
+
 You need Python 3.9 or newer with Tk for the window. With Homebrew, run `brew install python python-tk`.
 You can also use the installer from [python.org](https://www.python.org/downloads/macos/).
 
-### Option 1: one line in Terminal
+#### One line in Terminal
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ioannisgalbos/tidy-ep/main/install.sh | sh
 ```
 
-### Option 2: from a clone
+#### From a clone
 
 ```sh
 git clone https://github.com/ioannisgalbos/tidy-ep.git
@@ -182,7 +209,9 @@ tidy-ep can tell you when a new version is released on
   up to date; when an update is out it shows the release notes, an **Update Now** button, an **Open Release Page** button and the
   one-line update command with a **Copy command** button.
 - **Update Now** downloads and runs the installer for you, showing its progress in the same window. When it
-  finishes, click **Restart tidy-ep** to start the new version. If an organise run is going, tidy-ep asks you to
+  finishes, click **Restart tidy-ep** to start the new version. If tidy-ep was installed from the `.dmg`,
+  **Update Now** is not shown; instead **Open Release Page** is the main button, with the note
+  *Download the latest .dmg from the GitHub Release page and drag tidy-ep.app to Applications.* If an organise run is going, tidy-ep asks you to
   finish or cancel it first (**Update Now** stays disabled until then). If the one-click update fails, the Terminal command below still works.
 - **Check for updates automatically: Daily / Weekly / Monthly / Never** sits in both of those windows and
   is saved as soon as you change it. Choose **Never** to turn automatic checks off.

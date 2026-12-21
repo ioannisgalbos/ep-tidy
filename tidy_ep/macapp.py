@@ -1,8 +1,9 @@
 """Build a small macOS app bundle (tidy-ep.app) that opens the tidy-ep window.
 
 No Xcode needed: an .app is just a folder with an Info.plist and a launcher script. The icon is
-drawn here in pure Python and converted with the built-in macOS tools sips/iconutil when they
-are available (elsewhere the bundle simply has no icon).
+the bundled minimal vinyl in tidy_ep/assets/ (LP Vinyl Symbol Icon by Franci98my, CC BY 4.0), and
+is converted with the built-in macOS tools sips/iconutil when they are available. Elsewhere (e.g.
+the Linux tests) a pure-Python .icns writer packs the same PNG sizes, so the bundle always has an icon.
 
 Menu bar name: macOS takes the bold application name next to the Apple logo from the .app bundle
 that contains the running Mach-O executable. If the launcher simply ran the venv's python (a
@@ -30,7 +31,7 @@ import sys
 import tempfile
 import zlib
 
-from . import __version__, COPYRIGHT, HOMEPAGE, LICENSE, DESCRIPTION, CREDITS
+from . import __version__, COPYRIGHT, HOMEPAGE, LICENSE, DESCRIPTION, CREDITS, ICON_SOURCE, ICON_LICENSE_URL
 
 BUNDLE_ID = "io.github.ioannisgalbos.tidy-ep"
 BUNDLED_PYTHON = "tidy-ep-python"
@@ -59,36 +60,162 @@ def _png(width: int, height: int, rows) -> bytes:
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
+ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+ICON_FILES = {128: "icon-128.png", 512: "icon.png", 1024: "icon-1024.png"}
+
+
+def _asset(name: str) -> bytes:
+    with open(os.path.join(ASSETS, name), "rb") as fh:
+        return fh.read()
+
+
+def _decode_png(data: bytes):
+    """Decode an 8-bit RGBA, non-interlaced PNG. Returns (width, height, rows of RGBA bytes)."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    pos, idat, hdr = 8, [], None
+    while pos + 8 <= len(data):
+        ln = struct.unpack(">I", data[pos:pos + 4])[0]
+        tag = data[pos + 4:pos + 8]
+        body = data[pos + 8:pos + 8 + ln]
+        if tag == b"IHDR":
+            hdr = struct.unpack(">IIBBBBB", body)
+        elif tag == b"IDAT":
+            idat.append(body)
+        elif tag == b"IEND":
+            break
+        pos += 12 + ln
+    if hdr is None:
+        raise ValueError("PNG without IHDR")
+    w, h, depth, ctype, _comp, _filt, interlace = hdr
+    if (depth, ctype, interlace) != (8, 6, 0):
+        raise ValueError("unsupported PNG (need 8-bit RGBA, non-interlaced)")
+    raw = zlib.decompress(b"".join(idat))
+    bpp, stride = 4, w * 4
+    rows, prev, i = [], bytearray(stride), 0
+    for _y in range(h):
+        ft = raw[i]
+        line = bytearray(raw[i + 1:i + 1 + stride])
+        i += 1 + stride
+        if ft == 1:      # Sub
+            for k in range(bpp, stride):
+                line[k] = (line[k] + line[k - bpp]) & 0xFF
+        elif ft == 2:    # Up
+            for k in range(stride):
+                line[k] = (line[k] + prev[k]) & 0xFF
+        elif ft == 3:    # Average
+            for k in range(stride):
+                a = line[k - bpp] if k >= bpp else 0
+                line[k] = (line[k] + ((a + prev[k]) >> 1)) & 0xFF
+        elif ft == 4:    # Paeth
+            for k in range(stride):
+                a = line[k - bpp] if k >= bpp else 0
+                b = prev[k]
+                c = prev[k - bpp] if k >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                line[k] = (line[k] + pr) & 0xFF
+        elif ft != 0:
+            raise ValueError("bad PNG filter")
+        rows.append(line)
+        prev = line
+    return w, h, rows
+
+
+def _unpremultiply(acc, area) -> bytes:
+    if area <= 0:
+        return b"\x00\x00\x00\x00"
+    a = acc[3] / area
+    if a <= 0.5:
+        return b"\x00\x00\x00\x00"
+    rgb = [min(255, int(round(v / area * 255.0 / a))) for v in acc[:3]]
+    return bytes(rgb + [min(255, int(round(a)))])
+
+
+def _resize(w: int, h: int, rows, size: int):
+    """Resize RGBA rows to size x size, averaging in premultiplied alpha (no dark halos)."""
+    if w == size and h == size:
+        return rows
+    pm = []
+    for r in rows:
+        o = bytearray(len(r))
+        for k in range(0, len(r), 4):
+            a = r[k + 3]
+            o[k] = r[k] * a // 255
+            o[k + 1] = r[k + 1] * a // 255
+            o[k + 2] = r[k + 2] * a // 255
+            o[k + 3] = a
+        pm.append(o)
+    out = []
+    if size < w and size < h:
+        sx, sy = w / float(size), h / float(size)
+        for oy in range(size):
+            y0, y1 = oy * sy, (oy + 1) * sy
+            row = bytearray()
+            for ox in range(size):
+                x0, x1 = ox * sx, (ox + 1) * sx
+                acc = [0.0, 0.0, 0.0, 0.0]
+                area = 0.0
+                for yy in range(int(y0), min(h, int(math.ceil(y1)))):
+                    wy = min(y1, yy + 1) - max(y0, yy)
+                    if wy <= 0:
+                        continue
+                    src = pm[yy]
+                    for xx in range(int(x0), min(w, int(math.ceil(x1)))):
+                        wx = min(x1, xx + 1) - max(x0, xx)
+                        if wx <= 0:
+                            continue
+                        wgt = wx * wy
+                        k = xx * 4
+                        acc[0] += src[k] * wgt
+                        acc[1] += src[k + 1] * wgt
+                        acc[2] += src[k + 2] * wgt
+                        acc[3] += src[k + 3] * wgt
+                        area += wgt
+                row += _unpremultiply(acc, area)
+            out.append(row)
+    else:
+        for oy in range(size):
+            fy = min(h - 1, max(0.0, (oy + 0.5) * h / size - 0.5))
+            y0 = int(fy)
+            y1 = min(h - 1, y0 + 1)
+            ty = fy - y0
+            row = bytearray()
+            for ox in range(size):
+                fx = min(w - 1, max(0.0, (ox + 0.5) * w / size - 0.5))
+                x0 = int(fx)
+                x1 = min(w - 1, x0 + 1)
+                tx = fx - x0
+                acc = [0.0, 0.0, 0.0, 0.0]
+                for yy, wy in ((y0, 1 - ty), (y1, ty)):
+                    src = pm[yy]
+                    for xx, wx in ((x0, 1 - tx), (x1, tx)):
+                        wgt = wx * wy
+                        k = xx * 4
+                        for c in range(4):
+                            acc[c] += src[k + c] * wgt
+                row += _unpremultiply(acc, 1.0)
+            out.append(row)
+    return out
+
+
+_ICON_CACHE = {}
+
+
 def icon_png(size: int = 512) -> bytes:
-    """A vinyl record on a rounded blue square."""
-    rows = []
-    c = size / 2.0
-    rr = size * 0.22          # corner radius of the square
-    for y in range(size):
-        row = bytearray()
-        for x in range(size):
-            # rounded square mask
-            dx = max(abs(x + 0.5 - c) - (c - rr), 0)
-            dy = max(abs(y + 0.5 - c) - (c - rr), 0)
-            if dx * dx + dy * dy > rr * rr:
-                row += b"\x00\x00\x00\x00"
-                continue
-            t = y / size
-            r, g, b = int(40 + 30 * t), int(90 + 40 * t), int(200 - 30 * t)
-            d = math.hypot(x + 0.5 - c, y + 0.5 - c) / size
-            if d < 0.40:
-                if d < 0.035:
-                    r, g, b = 235, 235, 235               # spindle hole
-                elif d < 0.14:
-                    r, g, b = 245, 180, 60                # label
-                else:
-                    groove = 18 + int(10 * (1 + math.sin(d * 260)))
-                    r, g, b = groove, groove, groove + 4  # grooves
-                    if 0.36 < d:
-                        r, g, b = 10, 10, 12
-            row += bytes((r, g, b, 255))
-        rows.append(row)
-    return _png(size, size, rows)
+    """The tidy-ep app icon: a minimal vinyl record (LP Vinyl Symbol Icon by Franci98my, CC BY 4.0,
+    resized and padded for macOS). 128, 512 and 1024 px are bundled pre-rendered (Lanczos); other
+    sizes are resampled here in pure Python, so no Pillow is needed at runtime."""
+    size = int(size)
+    if size in ICON_FILES:
+        return _asset(ICON_FILES[size])
+    if size <= 0:
+        raise ValueError("size must be positive")
+    if size not in _ICON_CACHE:
+        w, h, rows = _decode_png(_asset("icon-1024.png" if size > 512 else "icon.png"))
+        _ICON_CACHE[size] = _png(size, size, _resize(w, h, rows, size))
+    return _ICON_CACHE[size]
 
 
 def _magic(path: str) -> bytes:
@@ -261,6 +388,7 @@ def credits_html() -> str:
          text-align: center; margin: 0; color: #1d1d1f; }
   p { margin: 0 0 6px 0; }
   .muted { color: #6e6e73; }
+  .small { font-size: 9px; }
   a { color: #0a58ca; text-decoration: none; }
   @media (prefers-color-scheme: dark) {
     body { color: #f5f5f7; }
@@ -274,9 +402,12 @@ def credits_html() -> str:
 <p><a href="%s">%s</a></p>
 <p class="muted">%s</p>
 <p class="muted">%s</p>
+<p class="muted small">Vinyl icon: <a href="%s">LP Vinyl Symbol Icon</a> by Franci98my,
+<a href="%s">CC BY 4.0</a>, resized and adapted for macOS.</p>
 </body>
 </html>
-""" % (e(DESCRIPTION), e(HOMEPAGE), e(HOMEPAGE.replace("https://", "")), e(CREDITS), e(LICENSE))
+""" % (e(DESCRIPTION), e(HOMEPAGE), e(HOMEPAGE.replace("https://", "")), e(CREDITS), e(LICENSE),
+       e(ICON_SOURCE), e(ICON_LICENSE_URL))
 
 
 def build_app(dest_dir: str = "~/Applications", python: str = "", name: str = "tidy-ep") -> str:
@@ -321,24 +452,68 @@ def build_app(dest_dir: str = "~/Applications", python: str = "", name: str = "t
     return app
 
 
+# ICNS entries holding PNG data: type -> pixel size
+ICNS_TYPES = [
+    (b"icp4", 16), (b"icp5", 32), (b"ic11", 32), (b"ic12", 64), (b"ic07", 128),
+    (b"ic13", 256), (b"ic08", 256), (b"ic14", 512), (b"ic09", 512), (b"ic10", 1024),
+]
+
+
+def icns_bytes() -> bytes:
+    """A modern .icns (PNG entries from 16 to 1024 px) built in pure Python."""
+    chunks = []
+    cache = {}
+    for tag, px in ICNS_TYPES:
+        if px not in cache:
+            cache[px] = icon_png(px)
+        data = cache[px]
+        chunks.append(tag + struct.pack(">I", len(data) + 8) + data)
+    body = b"".join(chunks)
+    return b"icns" + struct.pack(">I", len(body) + 8) + body
+
+
 def _make_icns(png: str, icns: str) -> bool:
-    if not (shutil.which("sips") and shutil.which("iconutil")):
-        return False
-    tmp = tempfile.mkdtemp()
-    iconset = os.path.join(tmp, "tidy-ep.iconset")
-    os.makedirs(iconset)
+    """Write *icns* from the 1024 px master with sips/iconutil on macOS, else in pure Python."""
+    master = os.path.join(os.path.dirname(png), "tidy-ep-1024.png")
+    have_master = False
     try:
-        for s in (16, 32, 128, 256, 512):
-            for scale in (1, 2):
-                px = s * scale
-                out = os.path.join(iconset, "icon_%dx%d%s.png" % (s, s, "@2x" if scale == 2 else ""))
-                subprocess.run(["sips", "-z", str(px), str(px), png, "--out", out], capture_output=True, check=True)
-        subprocess.run(["iconutil", "-c", "icns", iconset, "-o", icns], capture_output=True, check=True)
-        return True
-    except (OSError, subprocess.CalledProcessError):
-        return False
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        with open(master, "wb") as fh:
+            fh.write(icon_png(1024))
+        have_master = True
+    except OSError:
+        pass
+    source = master if have_master else png
+    ok = False
+    if shutil.which("sips") and shutil.which("iconutil"):
+        tmp = tempfile.mkdtemp()
+        iconset = os.path.join(tmp, "tidy-ep.iconset")
+        os.makedirs(iconset)
+        try:
+            for s in (16, 32, 128, 256, 512):
+                for scale in (1, 2):
+                    px = s * scale
+                    out = os.path.join(iconset, "icon_%dx%d%s.png" % (s, s, "@2x" if scale == 2 else ""))
+                    subprocess.run(["sips", "-z", str(px), str(px), source, "--out", out],
+                                   capture_output=True, check=True)
+            subprocess.run(["iconutil", "-c", "icns", iconset, "-o", icns], capture_output=True, check=True)
+            ok = os.path.isfile(icns)
+        except (OSError, subprocess.CalledProcessError):
+            ok = False
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    if not ok:
+        try:
+            with open(icns, "wb") as fh:
+                fh.write(icns_bytes())
+            ok = True
+        except OSError:
+            ok = False
+    if have_master:
+        try:
+            os.remove(master)
+        except OSError:
+            pass
+    return ok
 
 
 def main(argv=None) -> int:

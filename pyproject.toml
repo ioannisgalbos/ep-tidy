@@ -31,3 +31,6 @@ tidy-ep-gui = "tidy_ep.gui:main"
 
 [tool.setuptools]
 packages = ["tidy_ep"]
+
+[tool.setuptools.package-data]
+tidy_ep = ["assets/*.png"]

@@ -205,6 +205,104 @@ class BuildDmgHelperTests(unittest.TestCase):
         self.assertEqual(self.bd.main([]), 2)
 
 
+class CodesignTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.bd = load_build_dmg()
+
+    def test_codesign_app_signs_then_verifies(self):
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append((list(cmd), kw))
+            return mock.Mock(returncode=0)
+
+        app = os.path.join("dist", "tidy-ep.app")
+        with mock.patch.object(self.bd.subprocess, "run", side_effect=fake_run):
+            out = self.bd.codesign_app(app)
+        self.assertEqual(str(out), app)
+        self.assertEqual([c for c, _ in calls], [
+            ["codesign", "--force", "--deep", "--sign", "-", app],
+            ["codesign", "--verify", "--deep", "--strict", app],
+        ])
+        for _, kw in calls:
+            self.assertTrue(kw.get("check"))
+
+    def test_codesign_app_accepts_path(self):
+        from pathlib import Path
+        calls = []
+        with mock.patch.object(self.bd.subprocess, "run", side_effect=lambda cmd, **kw: calls.append(list(cmd))):
+            self.bd.codesign_app(Path("/tmp/tidy-ep.app"))
+        self.assertEqual(calls[0][-1], "/tmp/tidy-ep.app")
+        self.assertTrue(all(isinstance(a, str) for a in calls[0]))
+
+    def test_codesign_app_fails_when_verify_fails(self):
+        import subprocess
+
+        def fake_run(cmd, **kw):
+            if "--verify" in cmd:
+                raise subprocess.CalledProcessError(1, cmd)
+            return mock.Mock(returncode=0)
+
+        with mock.patch.object(self.bd.subprocess, "run", side_effect=fake_run):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.bd.codesign_app("dist/tidy-ep.app")
+
+    def test_main_resigns_after_bundle_edits_and_before_hdiutil(self):
+        import plistlib
+        import types
+        from pathlib import Path
+        bd = self.bd
+        tmp = tempfile.mkdtemp(prefix="tidy-ep-build-order-")
+        out = Path(tmp) / "dist"
+        events = []
+        try:
+            def fake_run(cmd, **kw):
+                cmd = list(cmd)
+                if "PyInstaller" in cmd:
+                    events.append("pyinstaller")
+                    contents = out / "tidy-ep.app" / "Contents"
+                    (contents / "Resources").mkdir(parents=True)
+                    (contents / "MacOS").mkdir()
+                    with open(contents / "Info.plist", "wb") as fh:
+                        plistlib.dump({"CFBundleExecutable": "tidy-ep"}, fh)
+                elif cmd[0] == "codesign":
+                    events.append("codesign " + " ".join(cmd[1:-1]))
+                    self.assertEqual(cmd[-1], str(out / "tidy-ep.app"))
+                    # signed only after Info.plist was patched and Credits.html copied
+                    with open(out / "tidy-ep.app" / "Contents" / "Info.plist", "rb") as fh:
+                        self.assertEqual(plistlib.load(fh)["CFBundleName"], "tidy-ep")
+                    self.assertTrue((out / "tidy-ep.app" / "Contents" / "Resources" / "Credits.html").is_file())
+                elif cmd[0] == "hdiutil":
+                    events.append("hdiutil")
+                    Path(cmd[-1]).write_bytes(b"fake dmg")
+                return mock.Mock(returncode=0)
+
+            real_stage = bd.stage_dmg_folder
+
+            def stage(app, staging):
+                events.append("stage")
+                return real_stage(app, staging)
+
+            with mock.patch.object(sys, "platform", "darwin"), \
+                    mock.patch.dict(sys.modules, {"PyInstaller": types.ModuleType("PyInstaller")}), \
+                    mock.patch.object(bd.subprocess, "run", side_effect=fake_run), \
+                    mock.patch.object(bd, "stage_dmg_folder", side_effect=stage):
+                rc = bd.main(["--version", "2.0.0", "--arch", "arm64", "--out-dir", str(out)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(events, [
+                "pyinstaller",
+                "codesign --force --deep --sign -",
+                "codesign --verify --deep --strict",
+                "stage",
+                "hdiutil",
+            ])
+            self.assertTrue((out / "tidy-ep-2.0.0-macos-arm64.dmg.sha256").is_file())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+
 class WorkflowTests(unittest.TestCase):
     PATH = os.path.join(ROOT, ".github", "workflows", "release-dmg.yml")
 
@@ -239,6 +337,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("macos-14", t)   # retired November 2026
         self.assertNotIn("brew install", t)
         self.assertIn("ref: ${{ github.event.release.tag_name || github.ref }}", t)
+
+    def test_smoke_test_verifies_code_signature(self):
+        t = self.text
+        start = t.index("- name: Smoke-test the app bundle")
+        end = t.index("- name: Upload build artifacts")
+        smoke = t[start:end]
+        self.assertIn("codesign --verify --deep --strict --verbose=2", smoke)
+        # verified on the built bundle, after the build step
+        self.assertLess(t.index("- name: Build the .dmg"), start)
 
 
 try:

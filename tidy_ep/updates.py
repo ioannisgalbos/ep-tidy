@@ -7,18 +7,28 @@ Nothing is sent except the request itself, with a User-Agent naming the app and 
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import sys
+import tempfile
+import threading
 import socket
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, List, Optional
 
 from . import __version__
 
 RELEASES_API_URL = "https://api.github.com/repos/ioannisgalbos/tidy-ep/releases/latest"
 RELEASES_PAGE_URL = "https://github.com/ioannisgalbos/tidy-ep/releases"
-UPDATE_COMMAND = "curl -fsSL https://raw.githubusercontent.com/ioannisgalbos/tidy-ep/main/install.sh | sh"
+INSTALL_SCRIPT_URL = "https://raw.githubusercontent.com/ioannisgalbos/tidy-ep/main/install.sh"
+UPDATE_COMMAND = "curl -fsSL " + INSTALL_SCRIPT_URL + " | sh"
+# GUI apps started from Finder/Dock get only the minimal system PATH
+MACOS_TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
 UPDATE_FREQUENCIES = ("daily", "weekly", "monthly", "never")
 DEFAULT_FREQUENCY = "weekly"
 FREQUENCY_LABELS = {"daily": "Daily", "weekly": "Weekly", "monthly": "Monthly", "never": "Never"}
@@ -137,3 +147,130 @@ def check_for_updates(current_version: str = __version__, timeout: float = 5.0,
                       message="Update available: tidy-ep %s is out (you have %s)." % (latest, current_version))
     return result("up_to_date", latest_version=latest, release_url=url, release_notes=notes,
                   message="You're up to date (version %s)." % current_version)
+
+
+# --------------------------------------------------------------------------- one-click update
+@dataclass
+class UpdateInstallResult:
+    ok: bool
+    message: str
+    output: str = ""
+    returncode: int = 0
+
+
+def update_environment(environ=None) -> dict:
+    """A copy of the environment whose PATH also has Homebrew, /usr/local/bin and this Python's folder.
+
+    tidy-ep.app started from Finder or the Dock inherits PATH=/usr/bin:/bin:/usr/sbin:/sbin, so
+    install.sh would not find a Homebrew / python.org python3 or git without this."""
+    env = dict(os.environ if environ is None else environ)
+    parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+    extra = list(MACOS_TOOL_DIRS) + [os.path.dirname(sys.executable or "")]
+    prepend = [d for d in extra if d and d not in parts and d not in extra[:extra.index(d)]]
+    env["PATH"] = os.pathsep.join(prepend + parts)
+    return env
+
+
+def run_self_update(install_url: str = INSTALL_SCRIPT_URL, timeout: float = 300.0,
+                    on_line: Optional[Callable[[str], None]] = None) -> UpdateInstallResult:
+    """Download install.sh and run it with sh (the same thing the one-line Terminal command does).
+
+    Never raises: problems come back as UpdateInstallResult(ok=False, ...)."""
+    def say(line):
+        if on_line is not None:
+            try:
+                on_line(line)
+            except Exception:
+                pass
+
+    tmp_path = ""
+    try:
+        req = urllib.request.Request(install_url, headers={
+            "Accept": "text/plain, */*",
+            "User-Agent": "tidy-ep/%s (https://github.com/ioannisgalbos/tidy-ep)" % __version__,
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=15.0) as resp:
+                script = resp.read()
+        except Exception as e:   # network, HTTP, timeout ...
+            return UpdateInstallResult(False, "Could not download the installer from GitHub (%s). "
+                                       "Please check your internet connection and try again." % _short_error(e),
+                                       returncode=-1)
+        if not script or not script.lstrip().startswith(b"#!"):
+            return UpdateInstallResult(False, "The downloaded installer does not look like install.sh. "
+                                       "Please try again later.", returncode=-1)
+        with tempfile.NamedTemporaryFile(mode="wb", suffix=".sh", delete=False) as fh:
+            tmp_path = fh.name
+            fh.write(script)
+        say("Downloaded the installer. Installing\u2026")
+        try:
+            # stdin from nowhere: install.sh must never wait for an answer
+            proc = subprocess.Popen(["sh", tmp_path], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, errors="replace",
+                                    env=update_environment())
+        except OSError as e:
+            return UpdateInstallResult(False, "Could not start the installer (%s)." % e, returncode=-1)
+        timed_out = []
+
+        def kill():
+            timed_out.append(True)
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        watchdog = threading.Timer(timeout, kill)
+        watchdog.daemon = True
+        watchdog.start()
+        lines: List[str] = []
+        try:
+            for raw in proc.stdout:
+                line = raw.rstrip("\r\n")
+                lines.append(line)
+                say(line)
+            rc = proc.wait()
+        finally:
+            watchdog.cancel()
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+        output = "\n".join(lines)
+        if timed_out:
+            return UpdateInstallResult(False, "The update took longer than %d seconds and was stopped." % int(timeout),
+                                       output, rc if rc is not None else -1)
+        if rc == 0:
+            return UpdateInstallResult(True, "Update installed! Restart tidy-ep to use the new version.", output, 0)
+        return UpdateInstallResult(False, "The installer stopped with an error (exit code %s)." % rc, output, rc)
+    except Exception as e:   # pragma: no cover - defensive
+        return UpdateInstallResult(False, "The update failed unexpectedly (%s)." % e, returncode=-1)
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def _short_error(e) -> str:
+    reason = getattr(e, "reason", None) or e
+    text = str(reason).strip() or e.__class__.__name__
+    return text[:120]
+
+
+def relaunch_command() -> list:
+    """How to start a fresh tidy-ep: the installed .app on macOS, otherwise this Python running the GUI."""
+    if sys.platform == "darwin":
+        app_path = Path.home() / "Applications" / "tidy-ep.app"
+        if app_path.exists():
+            return ["open", "-n", str(app_path)]
+    return [sys.executable, "-m", "tidy_ep.gui"]
+
+
+def relaunch_app() -> bool:
+    """Start a new tidy-ep in its own session. True if it was launched, False otherwise."""
+    try:
+        subprocess.Popen(relaunch_command(), start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False

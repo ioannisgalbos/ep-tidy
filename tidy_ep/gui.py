@@ -28,6 +28,7 @@ from . import updates
 from .updates import UPDATE_FREQUENCIES, FREQUENCY_LABELS
 
 PAD = 6
+RUN_BUSY_TEXT = "Finish or cancel the current organise run before updating."
 ROW_HELP = {
     "hierarchy": "Folder levels inside your music folder (one folder per chip, left = top level).",
     "release": "Name of each release folder.",
@@ -919,6 +920,8 @@ class App:
                     self._update_dialog.lift()
                     if result is not None:
                         self._show_update_result(result)
+                    if self._installing or self._update_installed:
+                        self._show_install_state()
                     return self._update_dialog
             except tk.TclError:
                 pass
@@ -943,6 +946,11 @@ class App:
         self.update_status.pack(anchor="w", pady=(12, 0))
         self.update_details = ttk.Frame(f)
         self.update_details.pack(fill="x")
+        self._installing = False
+        self._update_installed = False
+        self._update_result = None
+        self.update_now_button = None
+        self.update_restart_button = None
         ttk.Separator(f, orient="horizontal").pack(fill="x", pady=(16, 10))
         freq_row = self._frequency_row(f)
         freq_row.pack(anchor="w")
@@ -953,7 +961,9 @@ class App:
         self.update_check_again.pack(side="left")
         close = ttk.Button(btns, text="Close", command=w.destroy, default="active")
         close.pack(side="right")
-        w.bind("<Escape>", lambda e: w.destroy())
+        self.update_close_button = close
+        w.protocol("WM_DELETE_WINDOW", self._close_update_dialog)
+        w.bind("<Escape>", lambda e: self._close_update_dialog())
 
         def gone(e):
             if e.widget is w:
@@ -967,15 +977,29 @@ class App:
             close.focus_set()
         except tk.TclError:
             pass
-        if result is not None:
+        if self._installing or self._update_installed:
+            if self._update_result is not None:
+                self._show_update_result(self._update_result)
+            self._show_install_state()
+        elif result is not None:
             self._show_update_result(result)
         else:
             self._start_manual_check()
         return w
 
+    def _close_update_dialog(self):
+        if self._installing:
+            return   # let the installer finish; the window can be closed afterwards
+        w = self._update_dialog
+        if w is not None:
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
+
     def _start_manual_check(self):
         w = self._update_dialog
-        if w is None:
+        if w is None or self._installing or self._update_installed:
             return
         try:
             self.update_status.configure(text="Checking\u2026")
@@ -1011,8 +1035,12 @@ class App:
             else:
                 text = res.message or "Could not check for updates."
             self.update_status.configure(text=text)
+            self._update_result = res
             if res.status != "update_available":
                 return
+            if self._installing or self._update_installed:
+                # re-opened while installing / after installing: keep that state
+                pass
             d = self.update_details
             p = self.pal
             notes = (res.release_notes or "").strip()
@@ -1032,7 +1060,17 @@ class App:
                 t.configure(state="disabled")
                 t.pack(fill="x")
                 self.update_notes = t
-            ttk.Label(d, text="To update, run this in Terminal:", style="Muted.TLabel").pack(anchor="w", pady=(10, 2))
+            actions = ttk.Frame(d)
+            actions.pack(anchor="w", pady=(12, 0))
+            self.update_now_button = ttk.Button(actions, text="Update Now", command=self.start_self_update,
+                                                style="Accent.TButton")
+            self.update_now_button.pack(side="left", padx=(0, PAD))
+            self.update_open_button = ttk.Button(actions, text="Open Release Page",
+                                                 command=lambda: self.open_release_page(res.release_url))
+            self.update_open_button.pack(side="left")
+            self.update_install_note = ttk.Label(d, text="", style="Muted.TLabel", wraplength=520, justify="left")
+            self.update_install_note.pack(anchor="w")
+            ttk.Label(d, text="Or update from Terminal:", style="Muted.TLabel").pack(anchor="w", pady=(10, 2))
             cmd = ttk.Frame(d)
             cmd.pack(fill="x")
             e = ttk.Entry(cmd, font=self.mono, width=len(updates.UPDATE_COMMAND) + 1)
@@ -1042,11 +1080,128 @@ class App:
             self.update_command_entry = e
             self.update_copy_button = ttk.Button(cmd, text="Copy command", command=self.copy_update_command)
             self.update_copy_button.pack(side="left", padx=(PAD, 0))
-            self.update_open_button = ttk.Button(d, text="Open Release Page",
-                                                 command=lambda: self.open_release_page(res.release_url))
-            self.update_open_button.pack(anchor="w", pady=(10, 0))
+            if self.c.running:
+                self.update_now_button.state(["disabled"])
+                self.update_install_note.configure(text=RUN_BUSY_TEXT)
         except tk.TclError:
             pass
+
+
+    # ------------------------------------------------------------------ one-click update
+    def _close_update_dialog_allowed(self):
+        try:
+            self.update_close_button.state(["disabled"] if self._installing else ["!disabled"])
+        except (AttributeError, tk.TclError):
+            pass
+
+    def start_self_update(self):
+        """Update Now: download and run install.sh in the background."""
+        if self._installing or self._update_installed:
+            return
+        if self.c.running:
+            try:
+                self.update_now_button.state(["disabled"])
+                self.update_install_note.configure(text=RUN_BUSY_TEXT)
+            except (AttributeError, tk.TclError):
+                pass
+            return
+        self._installing = True
+        self._install_lines = []
+        try:
+            self.update_status.configure(text="Downloading and installing update\u2026")
+            self.update_now_button.state(["disabled"])
+            self.update_check_again.state(["disabled"])
+            self.update_install_note.configure(text="This usually takes less than a minute. Please keep tidy-ep open.")
+        except (AttributeError, tk.TclError):
+            pass
+        self._close_update_dialog_allowed()
+
+        def work():
+            def on_line(line):
+                self._update_results.put((self._install_progress, line))
+            try:
+                res = updates.run_self_update(on_line=on_line)
+            except Exception as e:   # pragma: no cover - run_self_update never raises
+                res = updates.UpdateInstallResult(False, "The update failed unexpectedly (%s)." % e, returncode=-1)
+            self._update_results.put((self._install_done, res))
+        threading.Thread(target=work, name="tidy-ep-self-update", daemon=True).start()
+
+    def _install_progress(self, line):
+        line = (line or "").strip()
+        if not line:
+            return
+        self._install_lines.append(line)
+        if self._update_dialog is None or not self._installing:
+            return
+        try:
+            self.update_install_note.configure(text=line[:160])
+        except (AttributeError, tk.TclError):
+            pass
+
+    def _install_done(self, res):
+        self._installing = False
+        self._update_installed = bool(res.ok)
+        self._install_result = res
+        self._close_update_dialog_allowed()
+        self._show_install_state()
+
+    def _show_install_state(self):
+        """Status + buttons after (or during) a one-click update."""
+        w = self._update_dialog
+        if w is None:
+            return
+        try:
+            if not w.winfo_exists():
+                return
+            if self._installing:
+                self.update_status.configure(text="Downloading and installing update\u2026")
+                self.update_check_again.state(["disabled"])
+                if self.update_now_button is not None and self.update_now_button.winfo_exists():
+                    self.update_now_button.state(["disabled"])
+                return
+            res = self._install_result
+            if res.ok:
+                self.update_status.configure(text="Update installed! Restart tidy-ep to use the new version.")
+                self.update_check_again.state(["disabled"])
+                if self.update_now_button is not None and self.update_now_button.winfo_exists():
+                    self.update_now_button.pack_forget()
+                # put it where Update Now was, next to Open Release Page
+                if self.update_open_button is not None and self.update_open_button.winfo_exists():
+                    self.update_restart_button = ttk.Button(self.update_open_button.master, text="Restart tidy-ep",
+                                                            command=self.restart_after_update, style="Accent.TButton")
+                    self.update_restart_button.pack(side="left", before=self.update_open_button, padx=(0, PAD))
+                else:
+                    self.update_restart_button = ttk.Button(w, text="Restart tidy-ep", command=self.restart_after_update,
+                                                            style="Accent.TButton")
+                    self.update_restart_button.pack(pady=(10, 0))
+                self.update_install_note.configure(text="")
+                self.hide_update_banner()
+            else:
+                self.update_status.configure(text="The update could not be installed.")
+                self.update_check_again.state(["!disabled"])
+                tail = [ln for ln in (res.output or "").splitlines() if ln.strip()][-6:]
+                msg = res.message
+                if tail:
+                    msg += "\n" + "\n".join(ln[:160] for ln in tail)
+                msg += "\nYou can also update by running the Terminal command below."
+                if self.update_now_button is not None and self.update_now_button.winfo_exists():
+                    self.update_now_button.state(["disabled"] if self.c.running else ["!disabled"])
+                try:
+                    self.update_install_note.configure(text=msg, style="Error.TLabel")
+                except tk.TclError:
+                    pass
+        except (AttributeError, tk.TclError):
+            pass
+
+    def restart_after_update(self):
+        """Restart tidy-ep: start a fresh copy, then quit this one (saving settings as usual)."""
+        if self.c.running:
+            messagebox.showinfo("tidy-ep", RUN_BUSY_TEXT.replace("updating", "restarting"))
+            return
+        if not updates.relaunch_app():
+            messagebox.showinfo("tidy-ep", "Please quit tidy-ep and open it again to use the new version.")
+            return
+        self.close()
 
     def copy_update_command(self):
         try:

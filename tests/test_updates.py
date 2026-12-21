@@ -1,5 +1,5 @@
 """Update checker: versions, schedule, GitHub Releases lookup, settings, app windows and CLI."""
-import io, json, os, shutil, socket, tempfile, time, unittest, urllib.error
+import io, json, os, shutil, sys, socket, tempfile, time, tkinter as tk, unittest, urllib.error
 from contextlib import redirect_stdout, redirect_stderr
 from unittest import mock
 
@@ -428,6 +428,219 @@ class GuiUpdateTests(unittest.TestCase):
             self.assertEqual(self.app.update_notes.cget("foreground"), p["help_fg"])
             w.destroy()
             self.root.update()
+
+
+# --------------------------------------------------------------------------- one-click update
+class FakeProc:
+    def __init__(self, lines, rc=0):
+        self.stdout = io.StringIO("".join(l + "\n" for l in lines))
+        self.rc = rc
+        self.killed = False
+
+    def wait(self, timeout=None):
+        return self.rc
+
+    def kill(self):
+        self.killed = True
+
+
+class SelfUpdateTests(unittest.TestCase):
+    def run_update(self, popen, download=None, **kw):
+        download = download or (lambda req, timeout=None: FakeResponse(b"#!/bin/sh\necho hi\n"))
+        with mock.patch("urllib.request.urlopen", side_effect=download) as op, \
+                mock.patch.object(updates.subprocess, "Popen", side_effect=popen) as po:
+            res = updates.run_self_update(**kw)
+        return res, op, po
+
+    def test_success_streams_lines_and_cleans_up(self):
+        seen_paths = []
+        def popen(cmd, **kwargs):
+            seen_paths.append(cmd)
+            self.assertEqual(cmd[0], "sh")
+            self.assertTrue(os.path.exists(cmd[1]), "script written to a temp file")
+            with open(cmd[1], "rb") as fh:
+                self.assertTrue(fh.read().startswith(b"#!/bin/sh"))
+            self.assertEqual(kwargs.get("stdin"), updates.subprocess.DEVNULL)
+            self.assertIn("/opt/homebrew/bin", kwargs["env"]["PATH"].split(os.pathsep))
+            return FakeProc(["downloading tidy-ep (main) ...", "Done."])
+        lines = []
+        res, op, po = self.run_update(popen, on_line=lines.append)
+        self.assertTrue(res.ok)
+        self.assertEqual(res.returncode, 0)
+        self.assertIn("Update installed!", res.message)
+        self.assertIn("Done.", res.output)
+        self.assertIn("downloading tidy-ep (main) ...", lines)
+        self.assertFalse(os.path.exists(seen_paths[0][1]), "temp script removed")
+        req = op.call_args.args[0]
+        self.assertEqual(req.full_url, "https://raw.githubusercontent.com/ioannisgalbos/tidy-ep/main/install.sh")
+        self.assertEqual(op.call_args.kwargs.get("timeout"), 15.0)
+        self.assertEqual(updates.INSTALL_SCRIPT_URL, "https://raw.githubusercontent.com/ioannisgalbos/tidy-ep/main/install.sh")
+
+    def test_subprocess_failure(self):
+        res, _, _ = self.run_update(lambda cmd, **kw: FakeProc(["pip install failed"], rc=1))
+        self.assertFalse(res.ok)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("exit code 1", res.message)
+        self.assertIn("pip install failed", res.output)
+
+    def test_download_error(self):
+        res, _, po = self.run_update(lambda cmd, **kw: FakeProc([]),
+                                     download=urllib.error.URLError("offline"))
+        self.assertFalse(res.ok)
+        self.assertIn("Could not download", res.message)
+        po.assert_not_called()
+
+    def test_download_that_is_not_a_script(self):
+        res, _, po = self.run_update(lambda cmd, **kw: FakeProc([]),
+                                     download=lambda req, timeout=None: FakeResponse(b"<html>404</html>"))
+        self.assertFalse(res.ok)
+        po.assert_not_called()
+
+    def test_cannot_start_sh(self):
+        res, _, _ = self.run_update(OSError("no sh"))
+        self.assertFalse(res.ok)
+        self.assertIn("Could not start", res.message)
+
+    def test_path_augmentation(self):
+        env = updates.update_environment({"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
+        parts = env["PATH"].split(os.pathsep)
+        self.assertIn("/opt/homebrew/bin", parts)
+        self.assertIn("/usr/local/bin", parts)
+        self.assertIn(os.path.dirname(sys.executable), parts)
+        self.assertLess(parts.index("/opt/homebrew/bin"), parts.index("/usr/bin"))
+        self.assertEqual(parts[-4:], ["/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+        env = updates.update_environment({"PATH": "/opt/homebrew/bin:/usr/bin"})
+        self.assertEqual(env["PATH"].split(os.pathsep).count("/opt/homebrew/bin"), 1)
+        self.assertEqual(updates.update_environment({})["PATH"].split(os.pathsep)[0], "/opt/homebrew/bin")
+
+
+class RelaunchTests(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="tidy-ep-home-")
+
+    def tearDown(self):
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def test_macos_app(self):
+        app = os.path.join(self.home, "Applications", "tidy-ep.app")
+        os.makedirs(app)
+        with mock.patch.object(updates.sys, "platform", "darwin"), \
+                mock.patch.object(updates.Path, "home", return_value=updates.Path(self.home)):
+            self.assertEqual(updates.relaunch_command(), ["open", "-n", app])
+
+    def test_without_app(self):
+        with mock.patch.object(updates.sys, "platform", "darwin"), \
+                mock.patch.object(updates.Path, "home", return_value=updates.Path(self.home)):
+            self.assertEqual(updates.relaunch_command(), [sys.executable, "-m", "tidy_ep.gui"])
+        with mock.patch.object(updates.sys, "platform", "linux"):
+            self.assertEqual(updates.relaunch_command(), [sys.executable, "-m", "tidy_ep.gui"])
+
+    def test_relaunch_app(self):
+        with mock.patch.object(updates.subprocess, "Popen") as po:
+            self.assertTrue(updates.relaunch_app())
+        self.assertTrue(po.call_args.kwargs.get("start_new_session"))
+        with mock.patch.object(updates.subprocess, "Popen", side_effect=OSError("nope")):
+            self.assertFalse(updates.relaunch_app())
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") and _tk_ok(), "needs tkinter and a display (e.g. xvfb-run)")
+class GuiSelfUpdateTests(GuiUpdateTests):
+    # reuse setUp/tearDown/helpers, but not the inherited tests
+    def run(self, result=None):
+        if self._testMethodName in GuiUpdateTests.__dict__ and not self._testMethodName.startswith("test_update_now") \
+                and self._testMethodName != "test_restart_after_update":
+            return None
+        return super().run(result)
+
+    NEWER = UpdateCheckResult("update_available", __version__, "2.1.0",
+                              "https://github.com/ioannisgalbos/tidy-ep/releases/tag/v2.1.0", "notes")
+
+    def open_dialog(self):
+        with mock.patch.object(updates, "check_for_updates", return_value=self.NEWER), self.sync_threads():
+            w = self.app.show_update_check()
+            self.root.update()
+        return w
+
+    def install_inline(self, result, lines=()):
+        def fake(on_line=None, **kw):
+            for ln in lines:
+                on_line(ln)
+            return result
+        return mock.patch.object(updates, "run_self_update", side_effect=fake)
+
+    def test_update_now_button_shown(self):
+        w = self.open_dialog()
+        texts = self.texts(w)
+        self.assertIn("Update Now", texts)
+        self.assertIn("Open Release Page", texts)
+        self.assertIn("Copy command", texts)
+        self.assertNotIn("Restart tidy-ep", texts)
+        self.assertEqual(str(self.app.update_now_button.master), str(self.app.update_open_button.master))
+
+    def test_update_now_blocked_while_running(self):
+        w = self.open_dialog()
+        with mock.patch.object(type(self.app.c), "running", new_callable=mock.PropertyMock, return_value=True), \
+                mock.patch.object(updates, "run_self_update") as run:
+            # re-render with a run going: disabled with the explanation
+            self.app._show_update_result(self.NEWER)
+            self.root.update()
+            self.assertIn("disabled", self.app.update_now_button.state())
+            self.assertIn("Finish or cancel the current organise run before updating.", self.texts(w))
+            self.app.update_now_button.state(["!disabled"])
+            self.app.start_self_update()   # even if clicked, nothing starts
+            self.root.update()
+        run.assert_not_called()
+        self.assertFalse(self.app._installing)
+        self.assertIn("disabled", self.app.update_now_button.state())
+
+    def test_update_now_success_shows_restart(self):
+        w = self.open_dialog()
+        ok = updates.UpdateInstallResult(True, "Update installed! Restart tidy-ep to use the new version.", "Done.", 0)
+        with self.install_inline(ok, ["downloading tidy-ep (main) ...", "Done."]):
+            self.app.update_now_button.invoke()
+            self.assertTrue(self.wait_for(lambda: self.app._update_installed))
+        self.assertEqual(str(self.app.update_status.cget("text")),
+                         "Update installed! Restart tidy-ep to use the new version.")
+        self.assertIn("Restart tidy-ep", self.texts(w))
+        self.assertFalse(self.app.update_now_button.winfo_ismapped())
+        self.assertIn("disabled", self.app.update_check_again.state())
+        self.assertIn("Copy command", self.texts(w), "Terminal fallback stays available")
+
+    def test_update_now_failure(self):
+        w = self.open_dialog()
+        bad = updates.UpdateInstallResult(False, "The installer stopped with an error (exit code 1).",
+                                          "creating environment\ninstall.sh: pip install failed", 1)
+        with self.install_inline(bad):
+            self.app.update_now_button.invoke()
+            self.assertTrue(self.wait_for(lambda: getattr(self.app, "_install_result", None) is bad))
+        self.assertEqual(str(self.app.update_status.cget("text")), "The update could not be installed.")
+        note = str(self.app.update_install_note.cget("text"))
+        self.assertIn("exit code 1", note)
+        self.assertIn("pip install failed", note)
+        self.assertIn("Terminal command below", note)
+        self.assertNotIn("disabled", self.app.update_now_button.state())
+        self.assertNotIn("Restart tidy-ep", self.texts(w))
+
+    def test_restart_after_update(self):
+        self.open_dialog()
+        ok = updates.UpdateInstallResult(True, "ok", "", 0)
+        with self.install_inline(ok):
+            self.app.update_now_button.invoke()
+            self.assertTrue(self.wait_for(lambda: self.app._update_installed))
+        with mock.patch.object(updates, "relaunch_app", return_value=True) as rel:
+            self.app.update_restart_button.invoke()
+            self.root.update()
+        rel.assert_called_once_with()
+        try:
+            alive = bool(self.root.winfo_exists())
+        except tk.TclError:
+            alive = False
+        self.assertFalse(alive)
+
+
+for _name in list(GuiUpdateTests.__dict__):
+    if _name.startswith("test_"):
+        setattr(GuiSelfUpdateTests, _name, None)
 
 
 if __name__ == "__main__":

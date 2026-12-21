@@ -179,8 +179,11 @@ tidy-ep can tell you when a new version is released on
   ignored silently.
 - **tidy-ep → Check for Updates…** in the macOS menu bar (or **Help → Check for Updates…** on other
   systems), or **Check now** in **About tidy-ep**, checks right away. The window shows whether you are
-  up to date; when an update is out it shows the release notes, an **Open Release Page** button and the
+  up to date; when an update is out it shows the release notes, an **Update Now** button, an **Open Release Page** button and the
   one-line update command with a **Copy command** button.
+- **Update Now** downloads and runs the installer for you, showing its progress in the same window. When it
+  finishes, click **Restart tidy-ep** to start the new version. If an organise run is going, tidy-ep asks you to
+  finish or cancel it first (**Update Now** stays disabled until then). If the one-click update fails, the Terminal command below still works.
 - **Check for updates automatically: Daily / Weekly / Monthly / Never** sits in both of those windows and
   is saved as soon as you change it. Choose **Never** to turn automatic checks off.
 - In Terminal, `tidy-ep --check-updates` prints the installed version and whether a newer release exists.

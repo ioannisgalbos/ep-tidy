@@ -168,6 +168,29 @@ git pull
 ./install.sh
 ```
 
+### Update notifications
+
+tidy-ep can tell you when a new version is released on
+[GitHub Releases](https://github.com/ioannisgalbos/tidy-ep/releases):
+
+- Shortly after the app opens it checks GitHub in the background, at most **once a week** by default.
+  If a newer release is out, a slim bar appears under the header: *Update available: tidy-ep X.Y.Z is out*,
+  with **View update** and **Dismiss**. If you are up to date, nothing is shown, and being offline is
+  ignored silently.
+- **tidy-ep → Check for Updates…** in the macOS menu bar (or **Help → Check for Updates…** on other
+  systems), or **Check now** in **About tidy-ep**, checks right away. The window shows whether you are
+  up to date; when an update is out it shows the release notes, an **Update Now** button, an **Open Release Page** button and the
+  one-line update command with a **Copy command** button.
+- **Update Now** downloads and runs the installer for you, showing its progress in the same window. When it
+  finishes, click **Restart tidy-ep** to start the new version. If an organise run is going, tidy-ep asks you to
+  finish or cancel it first (**Update Now** stays disabled until then). If the one-click update fails, the Terminal command below still works.
+- **Check for updates automatically: Daily / Weekly / Monthly / Never** sits in both of those windows and
+  is saved as soon as you change it. Choose **Never** to turn automatic checks off.
+- In Terminal, `tidy-ep --check-updates` prints the installed version and whether a newer release exists.
+
+The check only reads the public list of releases from GitHub (it sends the app name and version, nothing
+about you or your music) and never installs anything by itself.
+
 To remove tidy-ep, run `./install.sh --uninstall` from a clone. If you installed with the one-line
 command, run `~/.local/share/tidy-ep/src/install.sh --uninstall` instead.
 
@@ -295,6 +318,7 @@ tidy-ep ~/Music --track-format "<track>. <title>" --lowercase --dry-run
 tidy-ep ~/Music --metadata --provider musicbrainz --fetch tags,cover,info --dry-run
 tidy-ep ~/Music --keep-only-essential --artwork-naming short --dry-run
 tidy-ep --undo                                           # reverse the last real run
+tidy-ep --check-updates                                  # is a newer tidy-ep release out?
 tidy-ep --show-config                                    # effective settings (the token is masked)
 ```
 
@@ -318,6 +342,7 @@ tidy-ep --show-config                                    # effective settings (t
 | `--yes`, `-y` | do not ask for confirmation |
 | `--undo [LOG]` | reverse the last run, or the given undo log |
 | `--install-app [DIR]` | (re)create `tidy-ep.app` |
+| `--check-updates` | check GitHub Releases for a newer tidy-ep and print how to update |
 
 ## How tidy-ep reads your releases
 
@@ -377,7 +402,9 @@ documentation is in [docs/ep-tidy-classic.md](docs/ep-tidy-classic.md).
   "tag_fields": ["label", "catno", "year", "genre"],
   "fetch_cover": true,
   "extra_images": false,
-  "write_info": true
+  "write_info": true,
+  "update_check_frequency": "weekly",
+  "last_update_check": 0.0
 }
 ```
 

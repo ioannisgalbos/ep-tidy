@@ -700,7 +700,7 @@ class AboutDialogTests(unittest.TestCase):
         m = app._macos_menus
         self.assertEqual(str(m["window"]), str(mb) + ".window")
         self.assertEqual(str(m["help"]), str(mb) + ".help")
-        self.assertEqual(self._labels(m["apple"]), [("command", "About tidy-ep")])
+        self.assertEqual(self._labels(m["apple"]), [("command", "About tidy-ep"), ("command", "Check for Updates\u2026")])
         self.assertEqual([l for k, l in self._labels(m["file"])],
                          ["Choose Music Folder\u2026", "Choose Target Folder\u2026", "-", "Preview (Dry Run)",
                           "Organise Now", "Undo Last Run", "-", "Close Window"])

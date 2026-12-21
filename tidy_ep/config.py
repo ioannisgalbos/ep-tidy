@@ -56,6 +56,8 @@ class Settings:
     fetch_cover: bool = True
     extra_images: bool = False
     write_info: bool = True
+    update_check_frequency: str = "weekly"  # daily | weekly | monthly | never
+    last_update_check: float = 0.0          # unix time of the last successful check (0 = never)
 
     # -------------------------------------------------------------- conversion
     def formats(self) -> FormatSpec:
@@ -91,7 +93,16 @@ class Settings:
                     v = [str(x) for x in v] if isinstance(v, (list, tuple)) else [x.strip() for x in str(v).split(",") if x.strip()]
                 elif isinstance(default, str):
                     v = "" if v is None else str(v)
+                elif isinstance(default, float):
+                    try:
+                        v = float(v)
+                    except (TypeError, ValueError):
+                        v = default
                 setattr(s, k, v)
+        from .updates import normalize_frequency
+        s.update_check_frequency = normalize_frequency(s.update_check_frequency)
+        if s.last_update_check < 0:
+            s.last_update_check = 0.0
         if s.mode not in MODES:
             s.mode = "inplace"
         if s.artwork_naming not in ARTWORK_NAMINGS:

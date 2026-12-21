@@ -268,7 +268,8 @@ class CodesignTests(unittest.TestCase):
                         plistlib.dump({"CFBundleExecutable": "tidy-ep"}, fh)
                 elif cmd[0] == "codesign":
                     events.append("codesign " + " ".join(cmd[1:-1]))
-                    self.assertEqual(cmd[-1], str(out / "tidy-ep.app"))
+                    # main() resolves --out-dir, and on macOS /var is a symlink to /private/var
+                    self.assertEqual(cmd[-1], str((out / "tidy-ep.app").resolve()))
                     # signed only after Info.plist was patched and Credits.html copied
                     with open(out / "tidy-ep.app" / "Contents" / "Info.plist", "rb") as fh:
                         self.assertEqual(plistlib.load(fh)["CFBundleName"], "tidy-ep")

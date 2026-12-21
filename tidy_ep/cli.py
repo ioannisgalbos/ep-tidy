@@ -7,6 +7,7 @@
     tidy-ep ~/Music --metadata --provider musicbrainz --fetch tags,cover,info --dry-run
     tidy-ep ~/Music --keep-only-essential --artwork-naming short --dry-run
     tidy-ep --undo last
+    tidy-ep --check-updates
 
 Settings you choose in the app are saved in ~/.config/tidy-ep/config.json and used as the
 defaults here; options on the command line win. Add --save to store them.
@@ -78,6 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--show-config", action="store_true", help="print the effective settings")
     g.add_argument("--list-presets", action="store_true", help="show the ready-made layouts")
     g.add_argument("--install-app", nargs="?", const="~/Applications", metavar="DIR", help="create tidy-ep.app (macOS)")
+    g.add_argument("--check-updates", action="store_true", help="check GitHub for a newer tidy-ep release")
     g.add_argument("--version", action="version", version="tidy-ep " + __version__)
     return ap
 
@@ -140,6 +142,26 @@ def options_from_settings(s: cfg.Settings, dry_run: bool):
                    keep_only_essential=s.keep_only_essential, artwork_naming=s.artwork_naming, metadata=s.metadata())
 
 
+def print_update_check() -> int:
+    """--check-updates: print the installed version and whether a newer release exists."""
+    from . import updates
+    r = updates.check_for_updates(__version__)
+    print("tidy-ep %s (installed)" % __version__)
+    if r.status == "update_available":
+        print("Update available: tidy-ep %s" % r.latest_version)
+        print("Release page: %s" % r.release_url)
+        print("To update, run:")
+        print("  " + updates.UPDATE_COMMAND)
+    elif r.status == "up_to_date":
+        print("You are up to date%s." % ((" (latest release: %s)" % r.latest_version) if r.latest_version else ""))
+    elif r.status == "no_releases":
+        print("No releases have been published yet.")
+        print("Releases: %s" % updates.RELEASES_PAGE_URL)
+    else:
+        print("Could not check for updates: %s" % r.message)
+    return 0
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     ap = build_parser()
@@ -156,6 +178,8 @@ def main(argv=None) -> int:
         path = build_app(os.path.expanduser(a.install_app))
         print("created %s" % path)
         return 0
+    if getattr(a, "check_updates", False):
+        return print_update_check()
     if a.undo:
         from .engine import undo
         return undo(a.undo, a.dry_run)

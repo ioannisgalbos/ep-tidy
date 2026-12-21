@@ -261,7 +261,13 @@ class MacAppBundledPythonTests(EnvMixin, unittest.TestCase):
         self.assertTrue(os.access(bundled, os.X_OK))
         self.assertFalse(os.path.islink(bundled))
         with open(macapp._resolve_real_python(sys.executable), "rb") as a, open(bundled, "rb") as b:
-            self.assertEqual(a.read(), b.read())      # byte-for-byte copy keeps the code signature
+            src_bytes, dst_bytes = a.read(), b.read()
+        if sys.platform == "darwin":
+            # the copy is ad-hoc re-signed on macOS, which may rewrite the signature bytes
+            self.assertEqual(dst_bytes[:4], src_bytes[:4])      # same Mach-O magic
+            self.assertGreater(len(dst_bytes), 0)
+        else:
+            self.assertEqual(src_bytes, dst_bytes)      # byte-for-byte copy
         text = self._launcher(app)
         self.assertIn('exec "$DIR/tidy-ep-python" -m tidy_ep.gui "$@"', text)
         self.assertIn("PYTHONPATH=", text)
@@ -325,7 +331,8 @@ class MacAppBundledPythonTests(EnvMixin, unittest.TestCase):
         os.makedirs(venv_bin)
         link = os.path.join(venv_bin, "python")
         os.symlink(stub, link)
-        self.assertEqual(macapp._resolve_real_python(link), real)
+        # macOS resolves /var -> /private/var, so compare fully resolved paths
+        self.assertEqual(macapp._resolve_real_python(link), os.path.realpath(real))
         app = macapp.build_app(os.path.join(self.tmp, "Applications"), python=link)
         bundled = os.path.join(app, "Contents", "MacOS", "tidy-ep-python")
         with open(real, "rb") as a, open(bundled, "rb") as b:
@@ -337,7 +344,7 @@ class MacAppBundledPythonTests(EnvMixin, unittest.TestCase):
 
     def test_without_python_app_the_binary_itself_is_copied(self):
         prefix, stub, real = self._framework(with_app=False)
-        self.assertEqual(macapp._resolve_real_python(stub), stub)
+        self.assertEqual(macapp._resolve_real_python(stub), os.path.realpath(stub))
         app = macapp.build_app(os.path.join(self.tmp, "Applications"), python=stub)
         with open(stub, "rb") as a, open(os.path.join(app, "Contents", "MacOS", "tidy-ep-python"), "rb") as b:
             self.assertEqual(a.read(), b.read())

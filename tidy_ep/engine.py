@@ -685,11 +685,46 @@ class Organizer:
 
     # ------------------------------------------------------------- file operations (all logged for undo)
     def _ensure_dir(self, d: str):
-        if self.o.dry_run or os.path.isdir(d):
+        if self.o.dry_run:
+            return
+        if os.path.isdir(d):
+            # On case-insensitive volumes (macOS APFS) "jazz" counts as existing when "Jazz" is there:
+            # rename such folders to exactly the requested spelling.
+            self._match_dir_spelling(d)
             return
         self._ensure_dir(os.path.dirname(d))
         os.mkdir(d)
         self.ops.append(dict(op="mkdir", path=d))
+
+    def _match_dir_spelling(self, d: str):
+        """Rename folders inside the music folder whose on-disk name differs from *d* only by case
+        or Unicode form, so e.g. Jazz -> jazz really happens on case-insensitive APFS. Two-step
+        renames (via a temp name) keep this safe there; every rename is logged for undo."""
+        root = os.path.abspath(self.o.dest_root)
+        d = os.path.abspath(d)
+        if not d.startswith(root.rstrip(os.sep) + os.sep):
+            return   # never touch the music folder itself or anything outside it
+        rel = os.path.relpath(d, root)
+        parent = root
+        for name in rel.split(os.sep):
+            if name in ("", "."):
+                continue
+            want = os.path.join(parent, name)
+            if not os.path.isdir(want):
+                return
+            try:
+                names = os.listdir(parent)
+            except OSError:
+                return
+            if name not in names:
+                for n in names:
+                    p = os.path.join(parent, n)
+                    if os.path.isdir(p) and core.same_entry(p, want):
+                        old = p
+                        core.move_safely(old, want, ".tidyep-tmp-case-%d" % os.getpid())
+                        self.ops.append(dict(op="rename", old=old, new=want))
+                        break
+            parent = want
 
     def _move(self, a: str, b: str):
         try:

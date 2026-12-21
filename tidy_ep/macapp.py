@@ -13,7 +13,7 @@ launcher runs that copy. On macOS framework builds (Homebrew, python.org) the us
 bin/python3.x is only a small stub that immediately execs
 Resources/Python.app/Contents/MacOS/Python, so that Python.app binary is what gets copied.
 macOS then finds tidy-ep.app/Contents/Info.plist and shows "tidy-ep".
-The copy keeps the original code signature, and the launcher sets PYTHONPATH / VIRTUAL_ENV so the
+The copy gets a fresh ad-hoc code signature on macOS, and the launcher sets PYTHONPATH / VIRTUAL_ENV so the
 copied interpreter still sees the venv's packages.
 """
 from __future__ import annotations
@@ -280,6 +280,20 @@ def _resolve_real_python(python: str) -> str:
     return real
 
 
+def _adhoc_sign(path: str) -> None:
+    """Ad-hoc re-sign a copied Mach-O binary.
+
+    On Apple Silicon every executable must carry a valid code signature. A copy of a Python
+    binary can end up with a signature macOS no longer accepts (it is then killed with SIGKILL),
+    so the copy gets a fresh ad-hoc signature. If codesign is missing or fails, keep going:
+    the copy is usually still runnable.
+    """
+    try:
+        subprocess.run(["codesign", "--force", "--sign", "-", path], capture_output=True, check=False)
+    except OSError:
+        pass
+
+
 def bundle_python(python: str, macos_dir: str) -> str:
     """Copy the real interpreter behind *python* to <macos_dir>/tidy-ep-python.
 
@@ -291,8 +305,10 @@ def bundle_python(python: str, macos_dir: str) -> str:
         return ""
     dest = os.path.join(macos_dir, BUNDLED_PYTHON)
     try:
-        shutil.copyfile(real, dest)          # byte-for-byte: keeps the arm64 code signature valid
+        shutil.copyfile(real, dest)          # byte-for-byte copy of the interpreter
         os.chmod(dest, 0o755)
+        if sys.platform == "darwin":
+            _adhoc_sign(dest)
     except OSError:
         try:
             os.remove(dest)

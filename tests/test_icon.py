@@ -1,6 +1,7 @@
 """The bundled minimal vinyl icon (LP Vinyl Symbol Icon by Franci98my, CC BY 4.0) and its credits."""
 import base64
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -78,11 +79,25 @@ class IcnsTests(unittest.TestCase):
             ln = struct.unpack(">I", b[pos + 4:pos + 8])[0]
             found[tag] = b[pos + 8:pos + ln]
             pos += ln
-        for tag, px in ((b"icp4", 16), (b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024)):
+        # PNG chunks written by both macOS iconutil and the pure-Python builder
+        for tag, px in ((b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024)):
             self.assertIn(tag, found)
             self.assertEqual(png_header(found[tag])[:2], (px, px), tag)
-        self.assertEqual(found[b"ic09"], macapp._asset("icon.png"))
-        self.assertEqual(found[b"ic10"], macapp._asset("icon-1024.png"))
+        # the pure-Python builder writes the full modern chunk list, small sizes included
+        pure = macapp.icns_bytes()
+        self.assertEqual(pure[:4], b"icns")
+        pure_found, pos = {}, 8
+        while pos < len(pure):
+            ln = struct.unpack(">I", pure[pos + 4:pos + 8])[0]
+            pure_found[pure[pos:pos + 4]] = pure[pos + 8:pos + ln]
+            pos += ln
+        for tag, px in macapp.ICNS_TYPES:
+            self.assertIn(tag, pure_found)
+            self.assertEqual(png_header(pure_found[tag])[:2], (px, px), tag)
+        if not (shutil.which("sips") and shutil.which("iconutil")):
+            self.assertEqual(b, pure)      # without iconutil the bundle uses the pure-Python .icns
+            self.assertEqual(found[b"ic09"], macapp._asset("icon.png"))
+            self.assertEqual(found[b"ic10"], macapp._asset("icon-1024.png"))
         self.assertFalse(os.path.exists(os.path.join(res, "tidy-ep-1024.png")))
 
 

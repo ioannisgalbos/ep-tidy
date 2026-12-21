@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field, asdict
-from typing import List
+from typing import List, Tuple
 
 from .formats import FormatSpec, PRESETS, parse_hierarchy, hierarchy_text, DEFAULT_RELEASE_FORMAT, DEFAULT_TRACK_FORMAT
 from .metadata import MetadataOptions, DEFAULT_TAG_FIELDS, TAG_FIELDS, PROVIDERS
@@ -73,7 +73,17 @@ class Settings:
                                overwrite_tags=self.overwrite_tags, fetch_cover=self.fetch_cover,
                                extra_images=self.extra_images, write_info=self.write_info,
                                acoustid_enabled=self.acoustid_enabled,
-                               acoustid_api_key=(self.acoustid_api_key or os.environ.get("ACOUSTID_API_KEY", "")).strip())
+                               acoustid_api_key=self.acoustid_key()[0])
+
+    def acoustid_key(self) -> Tuple[str, str]:
+        """The AcoustID application key in effect and its source ("cli", "env", "config" or "default").
+
+        A --acoustid-key given on the command line is kept apart from the saved key (in the transient
+        attribute _acoustid_key_cli, never written to config.json) so it can take precedence over the
+        environment variable without being confused with a saved key.
+        """
+        from .acoustid import resolve_api_key
+        return resolve_api_key(getattr(self, "_acoustid_key_cli", None), self.acoustid_api_key)
 
     def apply_preset(self, key: str) -> None:
         p = PRESETS[key]
@@ -118,7 +128,14 @@ class Settings:
         d = self.to_dict()
         if d.get("discogs_token"):
             d["discogs_token"] = "*** (set)"
-        if d.get("acoustid_api_key"):
+        key, source = self.acoustid_key()
+        if source == "default":
+            d["acoustid_api_key"] = "(built-in default)"
+        elif source == "env":
+            d["acoustid_api_key"] = "*** (set by ACOUSTID_API_KEY)"
+        elif source == "cli":
+            d["acoustid_api_key"] = "*** (set by --acoustid-key)"
+        else:
             d["acoustid_api_key"] = "*** (set)"
         return d
 

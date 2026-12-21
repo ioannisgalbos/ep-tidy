@@ -75,13 +75,15 @@ def build_parser() -> argparse.ArgumentParser:
     ag.add_argument("--acoustid", dest="acoustid", action="store_true", default=None,
                     help="with --metadata: when Discogs / MusicBrainz find nothing (or names and tags are missing or "
                          "generic, like 'Track 01'), identify the audio by its AcoustID fingerprint and use the "
-                         "MusicBrainz release it points at; needs an AcoustID API key and Chromaprint's fpcalc")
+                         "MusicBrainz release it points at; needs Chromaprint's fpcalc (tidy-ep includes a built-in "
+                         "AcoustID application key)")
     ag.add_argument("--no-acoustid", dest="acoustid", action="store_false", help="no AcoustID fingerprinting (default)")
     g.add_argument("--acoustid-key", metavar="KEY",
-                   help="AcoustID application API key (free at https://acoustid.org/new-application); "
-                        "ACOUSTID_API_KEY in the environment works too")
+                   help="use your own AcoustID application API key (free at https://acoustid.org/new-application) "
+                        "instead of tidy-ep's built-in one; ACOUSTID_API_KEY in the environment works too")
     g.add_argument("--set-acoustid-key", nargs="?", const="-", metavar="KEY",
-                   help="save your AcoustID API key (asks for it when no KEY is given)")
+                   help="save your own AcoustID API key to use instead of the built-in one (asks for it when no "
+                        "KEY is given; an empty KEY goes back to the built-in key)")
     g.add_argument("--set-discogs-token", nargs="?", const="-", metavar="TOKEN",
                    help="save your Discogs personal access token (asks for it when no TOKEN is given)")
     g = ap.add_argument_group("other")
@@ -146,7 +148,7 @@ def settings_from_args(a, s: cfg.Settings) -> cfg.Settings:
     if a.acoustid is not None:
         s.acoustid_enabled = a.acoustid
     if a.acoustid_key is not None:
-        s.acoustid_api_key = a.acoustid_key.strip()
+        s._acoustid_key_cli = a.acoustid_key.strip()
     return s
 
 
@@ -220,6 +222,9 @@ def main(argv=None) -> int:
         print("config file: %s" % cfg.config_path())
         return 0
     if a.save:
+        cli_key = getattr(s, "_acoustid_key_cli", "")
+        if cli_key:
+            s.acoustid_api_key = cli_key   # --save --acoustid-key KEY keeps the key as your saved override
         print("saved settings to %s" % cfg.save(s))
     from .engine import Organizer, OptionsError, check_options
     opts = options_from_settings(s, a.dry_run)

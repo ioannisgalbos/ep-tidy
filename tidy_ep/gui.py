@@ -398,7 +398,7 @@ class App:
         add(ttk.Checkbutton(tab, text="AcoustID audio fingerprinting - identify untagged/missing-detail tracks by "
                                      "audio fingerprint (AcoustID)", variable=self.v_acoustid, command=self.changed),
             row=4, column=0, columnspan=3, sticky="w", pady=(PAD, 0))
-        add(ttk.Label(tab, text="AcoustID API key"), row=5, column=0, sticky="w", padx=(24, 0))
+        add(ttk.Label(tab, text="Your own AcoustID API key (optional)"), row=5, column=0, sticky="w", padx=(24, 0))
         self.v_ackey = tk.StringVar(value=s.acoustid_api_key)
         self.e_ackey = add(ttk.Entry(tab, textvariable=self.v_ackey, show="\u2022", width=38), row=5, column=1, sticky="w")
         add(ttk.Button(tab, text="Get one", command=lambda: webbrowser.open("https://acoustid.org/new-application")),
@@ -409,7 +409,9 @@ class App:
                             row=6, column=0, columnspan=3, sticky="w", padx=(24, 0))
         add(ttk.Label(tab, text="Used only as a fallback when the lookup above finds nothing, or when names and tags "
                                 "are missing or generic (e.g. 'Track 01'). AcoustID answers with a MusicBrainz release, "
-                                "so it also works when the source is Discogs only. Free key: acoustid.org/new-application.",
+                                "so it also works when the source is Discogs only. tidy-ep includes a built-in AcoustID "
+                                "application key, so once fpcalc is installed you only need to tick the box. Leave the "
+                                "key field empty to use it, or enter your own key from acoustid.org/new-application.",
                       style="Muted.TLabel", wraplength=480), row=7, column=0, columnspan=3, sticky="w", padx=(24, 0))
         self.refresh_fpcalc_status()
         add(ttk.Label(tab, text="What to fetch", style="Bold.TLabel"), row=8, column=0, sticky="w", pady=(PAD * 2, 0))

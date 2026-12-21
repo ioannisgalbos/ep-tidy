@@ -402,19 +402,25 @@ catno, year, genre, tracklist and Cover Art Archive artwork are filled in the sa
   Fingerprints and lookups are cached in `~/.config/tidy-ep/cache/acoustid`, so the real run after a
   Dry Run does not fingerprint or look anything up again. AcoustID is asked at most 3 times a second.
 
-To use it you need two things:
+To use it you only need **Chromaprint's `fpcalc`**, which is not bundled with tidy-ep:
 
-1. **Chromaprint's `fpcalc`**, which is not bundled with tidy-ep:
+    brew install chromaprint                    # macOS
+    sudo apt install libchromaprint-tools       # Debian / Ubuntu
 
-       brew install chromaprint                    # macOS
-       sudo apt install libchromaprint-tools       # Debian / Ubuntu
+tidy-ep finds `fpcalc` on your `PATH`, and also in `/opt/homebrew/bin` and `/usr/local/bin`, so the
+macOS app finds a Homebrew install too. The Metadata tab shows whether `fpcalc` was found.
 
-   tidy-ep finds `fpcalc` on your `PATH`, and also in `/opt/homebrew/bin` and `/usr/local/bin`, so the
-   macOS app finds a Homebrew install too. The Metadata tab shows whether `fpcalc` was found.
-2. **A free AcoustID API key** from
-   [acoustid.org/new-application](https://acoustid.org/new-application). Paste it in the Metadata tab,
-   run `tidy-ep --set-acoustid-key` (it asks without echoing), or set `ACOUSTID_API_KEY`. Like the
-   Discogs token, it is stored only in `config.json` (`0600`) and never written to logs or the cache.
+**API key:** tidy-ep ships with its own registered AcoustID application key, so there is nothing to
+sign up for. Once `fpcalc` is installed, just tick the AcoustID checkbox in the app or pass
+`--acoustid`. If you prefer to use your own key, get a free one at
+[acoustid.org/new-application](https://acoustid.org/new-application) and enter it in the *Your own
+AcoustID API key (optional)* field of the Metadata tab, run `tidy-ep --set-acoustid-key` (it asks
+without echoing), pass `--acoustid-key YOUR_KEY`, or set `ACOUSTID_API_KEY`. A key of your own takes
+precedence over the built-in one, in this order: `--acoustid-key`, then `ACOUSTID_API_KEY`, then the
+saved key. Like the Discogs token, a saved key is stored only in `config.json` (`0600`) and never
+written to logs or the cache; `config.json` only holds a key if you set one, and
+`tidy-ep --show-config` shows `(built-in default)` when the built-in key is used. To go back to the
+built-in key, clear the field in the app or run `tidy-ep --set-acoustid-key ""`.
 
 In the app, tick *Look releases up online* and then *AcoustID audio fingerprinting*. On the command
 line:
@@ -422,8 +428,8 @@ line:
     tidy-ep ~/Music --metadata --acoustid --dry-run
     tidy-ep ~/Music --metadata --provider discogs --acoustid --acoustid-key YOUR_KEY --dry-run
 
-If AcoustID is switched on but `fpcalc` or the API key is missing, tidy-ep writes one note and carries
-on with the normal lookup.
+If AcoustID is switched on but `fpcalc` is missing, tidy-ep writes one note and carries on with the
+normal lookup.
 
 ## Terminal
 

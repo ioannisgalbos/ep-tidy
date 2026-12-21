@@ -1062,14 +1062,21 @@ class App:
                 self.update_notes = t
             actions = ttk.Frame(d)
             actions.pack(anchor="w", pady=(12, 0))
-            self.update_now_button = ttk.Button(actions, text="Update Now", command=self.start_self_update,
-                                                style="Accent.TButton")
-            self.update_now_button.pack(side="left", padx=(0, PAD))
+            frozen = updates.is_frozen_app()
+            self.update_now_button = None
+            if not frozen:
+                # installed by install.sh: one-click update runs the installer again
+                self.update_now_button = ttk.Button(actions, text="Update Now", command=self.start_self_update,
+                                                    style="Accent.TButton")
+                self.update_now_button.pack(side="left", padx=(0, PAD))
+            # installed from the .dmg: the release page (with the new .dmg) is the primary action
             self.update_open_button = ttk.Button(actions, text="Open Release Page",
-                                                 command=lambda: self.open_release_page(res.release_url))
+                                                 command=lambda: self.open_release_page(res.release_url),
+                                                 **({"style": "Accent.TButton"} if frozen else {}))
             self.update_open_button.pack(side="left")
-            self.update_install_note = ttk.Label(d, text="", style="Muted.TLabel", wraplength=520, justify="left")
-            self.update_install_note.pack(anchor="w")
+            self.update_install_note = ttk.Label(d, text=updates.DMG_UPDATE_NOTE if frozen else "",
+                                                 style="Muted.TLabel", wraplength=520, justify="left")
+            self.update_install_note.pack(anchor="w", pady=(6, 0) if frozen else 0)
             ttk.Label(d, text="Or update from Terminal:", style="Muted.TLabel").pack(anchor="w", pady=(10, 2))
             cmd = ttk.Frame(d)
             cmd.pack(fill="x")
@@ -1080,7 +1087,7 @@ class App:
             self.update_command_entry = e
             self.update_copy_button = ttk.Button(cmd, text="Copy command", command=self.copy_update_command)
             self.update_copy_button.pack(side="left", padx=(PAD, 0))
-            if self.c.running:
+            if self.c.running and self.update_now_button is not None:
                 self.update_now_button.state(["disabled"])
                 self.update_install_note.configure(text=RUN_BUSY_TEXT)
         except tk.TclError:
@@ -1096,7 +1103,7 @@ class App:
 
     def start_self_update(self):
         """Update Now: download and run install.sh in the background."""
-        if self._installing or self._update_installed:
+        if self._installing or self._update_installed or updates.is_frozen_app():
             return
         if self.c.running:
             try:

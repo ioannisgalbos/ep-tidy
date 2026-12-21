@@ -5,7 +5,7 @@ name: macOS DMG release
 #
 #   * automatically when a GitHub Release is published
 #   * manually from Actions -> "macOS DMG release" -> Run workflow, optionally with a release tag
-#     (e.g. v2.0.0) to build that tag and attach the .dmg files to its release
+#     (e.g. v2.0.0) to build the selected branch and attach the .dmg files to that release
 
 on:
   release:
@@ -39,7 +39,9 @@ jobs:
       - name: Check out the release tag (or the selected branch)
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
+          # published release: build the tag; manual run: build the selected branch (e.g. main),
+          # even when a tag is given only to choose which release gets the .dmg files
+          ref: ${{ github.event.release.tag_name || github.ref }}
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -56,11 +58,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install . pyinstaller
 
-      - name: Install ffmpeg (used by the test suite)
-        run: command -v ffmpeg >/dev/null || brew install ffmpeg
-
+      # No Homebrew ffmpeg here: installing it hung for 14+ minutes on macos-15-intel. The unit and
+      # integration tests skip the cases that generate audio with ffmpeg; the classic suite
+      # (which needs ffmpeg) runs in the normal development test runs.
       - name: Run tests
-        run: python tests/run_all.py
+        run: python -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Choose version
         id: version

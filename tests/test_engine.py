@@ -80,12 +80,17 @@ class InPlaceTests(Base):
         self.assertEqual(listing(self.lib), before)
 
     def test_by_genre_and_lowercase(self):
+        before = listing(self.lib)
         self.run_org(formats=FormatSpec.from_preset("genre", lowercase=True))
         after = listing(self.lib)
         self.assertIn("jazz/the velvet owls - midnight harbour [moonfield mf012] 2019/a1 - the velvet owls feat. june ray - lantern.mp3", after)
         self.assertIn("electronic/va - winter sessions 9 [northgate ng100] 2008/cd1/1-01 - artist1 - tune.mp3", after)
         self.assertIn("folk/june harrow - dreamer/01 - june harrow - dreamer.mp3", after)
         self.assertEqual(self.run_org(formats=FormatSpec.from_preset("genre", lowercase=True)).stats["changed"], 0, self.out)
+        self.assertNotIn("Jazz", after)      # genre folders really lowercased (also on case-insensitive disks)
+        self.assertNotIn("CD1", " ".join(after))
+        self.assertEqual(E.undo("last", log=self.lines.append, conf_dir=self.conf), 0, self.out)
+        self.assertEqual(listing(self.lib), before)
 
     def test_custom_swapped_formats(self):
         spec = FormatSpec(["<year>", "<label>"], "<release> - <artist> (<catno>)", "<track>. <title> - <artist>")

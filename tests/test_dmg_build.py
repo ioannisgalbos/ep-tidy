@@ -232,11 +232,13 @@ class WorkflowTests(unittest.TestCase):
                        'description: "Release tag to attach DMG to (e.g. v2.0.0)"',
                        "contents: write", "fail-fast: false", "runner: macos-15 ", "macos-15-intel",
                        "actions/checkout@v4", "actions/setup-python@v5", 'python-version: "3.12"',
-                       "import tkinter", "pip install . pyinstaller", "tests/run_all.py",
+                       "import tkinter", "pip install . pyinstaller", "python -m unittest discover -s tests",
                        "scripts/build_dmg.py", "actions/upload-artifact@v4", "gh release upload",
                        "--clobber", "Credits.html", "tidy-ep.icns"):
             self.assertIn(needle, t, needle)
         self.assertNotIn("macos-14", t)   # retired November 2026
+        self.assertNotIn("brew install", t)
+        self.assertIn("ref: ${{ github.event.release.tag_name || github.ref }}", t)
 
 
 try:

@@ -423,5 +423,41 @@ class FrozenGuiUpdateTests(unittest.TestCase):
         self.assertIn("Accent.TButton", str(self.app.update_now_button.cget("style")))
 
 
+class CertifiBundleTests(unittest.TestCase):
+    def setUp(self):
+        self.bd = load_build_dmg()
+
+    def test_pyinstaller_bundles_certifi_when_asked(self):
+        on = self.bd.pyinstaller_command("/tmp/tidy-ep.icns", "/tmp/work", "/tmp/out", python="python3",
+                                         include_certifi=True)
+        self.assertEqual(on[on.index("--collect-data") + 1], "certifi")
+        hidden = [on[i + 1] for i, c in enumerate(on) if c == "--hidden-import"]
+        self.assertIn("certifi", hidden)
+        self.assertEqual(on[-1], str(self.bd.ENTRY))
+        off = self.bd.pyinstaller_command("/tmp/tidy-ep.icns", "/tmp/work", "/tmp/out", python="python3",
+                                          include_certifi=False)
+        self.assertNotIn("--collect-data", off)
+        self.assertNotIn("certifi", off)
+
+    def test_pyinstaller_default_follows_installed_certifi(self):
+        cmd = self.bd.pyinstaller_command("/tmp/tidy-ep.icns", "/tmp/work", "/tmp/out", python="python3")
+        self.assertEqual("--collect-data" in cmd, self.bd.have_certifi())
+        with mock.patch.object(self.bd, "have_certifi", return_value=True):
+            self.assertIn("--collect-data", self.bd.pyinstaller_command("/tmp/a.icns", "/tmp/w", "/tmp/o"))
+
+    def test_workflow_installs_and_checks_certifi(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "release-dmg.yml"), encoding="utf-8") as fh:
+            t = fh.read()
+        self.assertIn("pip install . pyinstaller certifi", t)
+        smoke = t[t.index("- name: Smoke-test the app bundle"):t.index("- name: Upload build artifacts")]
+        self.assertIn("cacert.pem", smoke)
+        self.assertIn("certifi/cacert.pem", smoke)
+
+    def test_gui_entry_sets_ca_bundle_before_gui(self):
+        src = open(os.path.join(ROOT, "scripts", "gui_entry.py"), encoding="utf-8").read()
+        self.assertIn("use_ca_bundle_env()", src)
+        self.assertLess(src.index("use_ca_bundle_env()\n"), src.index("from tidy_ep.gui import main"))
+
+
 if __name__ == "__main__":
     unittest.main()

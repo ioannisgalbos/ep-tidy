@@ -53,10 +53,11 @@ jobs:
           python -c "import tkinter; print('Tk', tkinter.TkVersion)"
           python -c "import platform; print(platform.machine())"
 
-      - name: Install tidy-ep and PyInstaller
+      - name: Install tidy-ep, PyInstaller and certifi
         run: |
           python -m pip install --upgrade pip
-          pip install . pyinstaller
+          # certifi is bundled into the .app so HTTPS (Discogs, MusicBrainz, AcoustID, updates) has CA certificates
+          pip install . pyinstaller certifi
 
       # No Homebrew ffmpeg here: installing it hung for 14+ minutes on macos-15-intel. The unit and
       # integration tests skip the cases that generate audio with ffmpeg; the classic suite
@@ -85,6 +86,8 @@ jobs:
           test -s "$APP/Contents/Info.plist"
           test -s "$APP/Contents/Resources/Credits.html"
           test -s "$APP/Contents/Resources/tidy-ep.icns"
+          # The bundle must ship certifi's CA certificates, otherwise HTTPS fails on users' Macs.
+          find "$APP/Contents" -path '*certifi/cacert.pem' -size +0 | grep -q cacert.pem
           # The bundle must keep an intact ad-hoc signature seal (otherwise macOS says "damaged").
           codesign --verify --deep --strict --verbose=2 "$APP"
           python - <<'PY'

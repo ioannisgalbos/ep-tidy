@@ -89,7 +89,7 @@ class LookupTests(unittest.TestCase):
         return res, op
 
     def test_request_headers(self):
-        res, op = self.check(lambda req, timeout=None: release("v2.0.0"))
+        res, op = self.check(lambda req, timeout=None, **_kw: release("v2.0.0"))
         req = op.call_args.args[0]
         self.assertEqual(req.full_url, "https://api.github.com/repos/ioannisgalbos/tidy-ep/releases/latest")
         headers = {k.lower(): v for k, v in req.header_items()}
@@ -98,7 +98,7 @@ class LookupTests(unittest.TestCase):
         self.assertEqual(op.call_args.kwargs.get("timeout"), 5.0)
 
     def test_newer_release(self):
-        res, _ = self.check(lambda req, timeout=None: release("v2.1.0", "Big improvements"))
+        res, _ = self.check(lambda req, timeout=None, **_kw: release("v2.1.0", "Big improvements"))
         self.assertEqual(res.status, "update_available")
         self.assertEqual(res.latest_version, "2.1.0")
         self.assertEqual(res.release_url, "https://github.com/ioannisgalbos/tidy-ep/releases/tag/v2.1.0")
@@ -108,7 +108,7 @@ class LookupTests(unittest.TestCase):
 
     def test_same_or_older_release(self):
         for tag in ("v2.0.0", "v1.9.9"):
-            res, _ = self.check(lambda req, timeout=None, tag=tag: release(tag))
+            res, _ = self.check(lambda req, timeout=None, tag=tag, **_kw: release(tag))
             self.assertEqual(res.status, "up_to_date", tag)
             self.assertEqual(res.message, "You're up to date (version 2.0.0).")
 
@@ -129,7 +129,7 @@ class LookupTests(unittest.TestCase):
     def test_rate_limited_and_bad_json(self):
         res, _ = self.check(http_error(403))
         self.assertEqual(res.status, "error")
-        res, _ = self.check(lambda req, timeout=None: FakeResponse(b"<html>not json"))
+        res, _ = self.check(lambda req, timeout=None, **_kw: FakeResponse(b"<html>not json"))
         self.assertEqual(res.status, "error")
 
     def test_constants(self):
@@ -446,7 +446,7 @@ class FakeProc:
 
 class SelfUpdateTests(unittest.TestCase):
     def run_update(self, popen, download=None, **kw):
-        download = download or (lambda req, timeout=None: FakeResponse(b"#!/bin/sh\necho hi\n"))
+        download = download or (lambda req, timeout=None, **_kw: FakeResponse(b"#!/bin/sh\necho hi\n"))
         with mock.patch("urllib.request.urlopen", side_effect=download) as op, \
                 mock.patch.object(updates.subprocess, "Popen", side_effect=popen) as po:
             res = updates.run_self_update(**kw)
@@ -492,7 +492,7 @@ class SelfUpdateTests(unittest.TestCase):
 
     def test_download_that_is_not_a_script(self):
         res, _, po = self.run_update(lambda cmd, **kw: FakeProc([]),
-                                     download=lambda req, timeout=None: FakeResponse(b"<html>404</html>"))
+                                     download=lambda req, timeout=None, **_kw: FakeResponse(b"<html>404</html>"))
         self.assertFalse(res.ok)
         po.assert_not_called()
 

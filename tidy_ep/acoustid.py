@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from .metadata import USER_AGENT, FetchError
+from .net import ssl_context
 
 ACOUSTID_URL = "https://api.acoustid.org/v2/lookup"
 ACOUSTID_META = "recordings+releases+releasegroups+compress"
@@ -128,7 +129,9 @@ def fingerprint_file(path, fpcalc_path: Optional[str] = None,
         except (subprocess.TimeoutExpired, OSError, ValueError):
             return None
         out = (r.stdout or b"").decode("utf-8", "replace")
-        got = parse_fpcalc_output(out) if r.returncode == 0 else None
+        # fpcalc can exit non-zero after a harmless decode warning (e.g. a damaged MP3 frame) while
+        # still printing a complete fingerprint on stdout: trust a valid stdout, not the exit code.
+        got = parse_fpcalc_output(out)
         if got:
             return got
         if "-json" not in args:
@@ -141,7 +144,7 @@ def fingerprint_file(path, fpcalc_path: Optional[str] = None,
 def _default_poster(url: str, data: bytes, headers: Dict[str, str], timeout: float):
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as r:
             return r.status, dict(r.headers.items()), r.read()
     except urllib.error.HTTPError as e:
         try:
@@ -328,15 +331,23 @@ class AcoustIDClient:
             return None
         hit = self._cache_get(key)
         if isinstance(hit, dict) and "fingerprint" in hit:
-            return (int(hit["duration"]), hit["fingerprint"]) if hit["fingerprint"] else None
+            try:
+                secs = int(hit.get("duration") or 0)
+            except (TypeError, ValueError):
+                secs = 0
+            if hit["fingerprint"] and secs > 0:
+                return secs, hit["fingerprint"]
+            # an empty entry is a failure cached by older versions: ignore it and try again
         if self.fingerprinter is not None:
             got = self.fingerprinter(path)
         else:
             self.fpcalc_path = self.fpcalc_path or find_fpcalc()
             got = fingerprint_file(path, self.fpcalc_path) if self.fpcalc_path else None
         self.fingerprints += 1
-        # failures are cached too (files fpcalc cannot fingerprint), so a re-run stays fast
-        self._cache_put(key, {"duration": got[0], "fingerprint": got[1]} if got else {"duration": 0, "fingerprint": ""})
+        # only successful fingerprints are cached: a failure may be temporary (fpcalc missing or
+        # busy), so the next run should try again
+        if got:
+            self._cache_put(key, {"duration": got[0], "fingerprint": got[1]})
         return tuple(got) if got else None
 
     # -------------------------------------------------------------- lookup
@@ -378,6 +389,13 @@ class AcoustIDClient:
             try:
                 self.requests += 1
                 status, rh, data = self.poster(ACOUSTID_URL, body, headers, self.timeout)
+            except urllib.error.URLError as e:
+                # e.g. "URLError: [SSL: CERTIFICATE_VERIFY_FAILED] ..." or a DNS / timeout reason
+                reason = str(getattr(e, "reason", "") or "").strip()
+                last_err = self.redact("%s: %s" % (e.__class__.__name__, reason) if reason else e.__class__.__name__)
+                if attempt < self.retries:
+                    self.sleep(1.0 * (2 ** attempt))
+                continue
             except Exception as e:
                 last_err = e.__class__.__name__
                 if attempt < self.retries:

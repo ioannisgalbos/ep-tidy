@@ -1,5 +1,5 @@
 """tidy-ep: organise a music collection into the folder layout and names you choose."""
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 __author__ = "Ioannis Galbos"
 HOMEPAGE = "https://github.com/ioannisgalbos/tidy-ep"
 COPYRIGHT = "Copyright © 2026 Ioannis Galbos"

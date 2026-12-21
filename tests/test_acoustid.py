@@ -109,6 +109,26 @@ class FpcalcTests(Base):
 
 
 # ------------------------------------------------------------------ client
+    def test_fingerprint_valid_stdout_with_nonzero_exit(self):
+        # fpcalc warns about a damaged MP3 frame on stderr and exits 3, but still prints the fingerprint
+        f = self.audio()
+        warn = script(os.path.join(self.tmp, "fpcalc-warn"),
+                      '#!/bin/sh\nif [ "$1" = "-json" ]; then\n'
+                      '  echo \'{"duration": 327.99, "fingerprint": "WARNFP"}\'\n'
+                      'else\n  echo DURATION=328\n  echo FINGERPRINT=WARNFP\nfi\n'
+                      'echo "ERROR: Error decoding audio frame (Invalid data found)" >&2\nexit 3\n')
+        self.assertEqual(A.fingerprint_file(f, warn), (328, "WARNFP"))
+        plain = script(os.path.join(self.tmp, "fpcalc-warn-plain"),
+                       '#!/bin/sh\nif [ "$1" = "-json" ]; then echo "unknown option" >&2; exit 2; fi\n'
+                       'echo DURATION=328\necho FINGERPRINT=PLAINWARN\n'
+                       'echo "ERROR: Error decoding audio frame" >&2\nexit 3\n')
+        self.assertEqual(A.fingerprint_file(f, plain), (328, "PLAINWARN"))
+        # non-zero exit without a usable fingerprint is still a failure
+        junk = script(os.path.join(self.tmp, "fpcalc-junk"),
+                      '#!/bin/sh\necho "ERROR: could not decode"\nexit 3\n')
+        self.assertIsNone(A.fingerprint_file(f, junk))
+
+
 class ClientTests(Base):
     def client(self, poster, **kw):
         kw.setdefault("sleep", lambda s: None)
@@ -201,6 +221,83 @@ class ClientTests(Base):
             for n in files:
                 with open(os.path.join(root, n)) as fh:
                     self.assertNotIn(KEY, fh.read(), "API key never cached")
+
+    def test_failed_fingerprints_are_not_cached(self):
+        cache = os.path.join(self.tmp, "cache")
+        f = self.audio()
+        calls = []
+        results = [None, (120, "FPRINT")]
+
+        def fp(path):
+            calls.append(path)
+            return results.pop(0)
+        c = A.AcoustIDClient(KEY, cache, poster=FakePoster([(200, answer())]), fingerprinter=fp, sleep=lambda s: None)
+        self.assertIsNone(c.fingerprint(f))
+        cached = [n for root, dirs, files in os.walk(cache) for n in files]
+        self.assertEqual(cached, [], "a failed fingerprint must not be cached")
+        self.assertEqual(c.fingerprint(f), (120, "FPRINT"), "the next run tries again")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(c.fingerprint(f), (120, "FPRINT"))
+        self.assertEqual(len(calls), 2, "a successful fingerprint is cached")
+
+    def test_legacy_cached_fingerprint_failures_are_ignored(self):
+        cache = os.path.join(self.tmp, "cache")
+        f = self.audio()
+        calls = []
+
+        def fp(path):
+            calls.append(path)
+            return 90, "HEALED"
+        c = A.AcoustIDClient(KEY, cache, poster=FakePoster([(200, answer())]), fingerprinter=fp, sleep=lambda s: None)
+        for legacy in ({"duration": 0, "fingerprint": ""}, {"duration": 0, "fingerprint": "X"},
+                       {"duration": "bad", "fingerprint": "X"}):
+            c._cache_put(c.file_key(f), legacy)
+            before = len(calls)
+            self.assertEqual(c.fingerprint(f), (90, "HEALED"), legacy)
+            self.assertEqual(len(calls), before + 1)
+            # healed: now served from the refreshed cache
+            self.assertEqual(c.fingerprint(f), (90, "HEALED"))
+            self.assertEqual(len(calls), before + 1)
+
+    def test_urlerror_message_includes_redacted_reason(self):
+        import ssl
+        import urllib.error
+        err = urllib.error.URLError(ssl.SSLCertVerificationError(
+            1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate"))
+        c = self.client(FakePoster([err]), retries=0)
+        with self.assertRaises(M.FetchError) as cm:
+            c.lookup(10, "FP")
+        msg = str(cm.exception)
+        self.assertIn("AcoustID did not answer", msg)
+        self.assertIn("URLError", msg)
+        self.assertIn("CERTIFICATE_VERIFY_FAILED", msg)
+        c = self.client(FakePoster([urllib.error.URLError("dns failed for " + KEY)]), retries=0)
+        with self.assertRaises(M.FetchError) as cm:
+            c.lookup(10, "FP")
+        self.assertIn("dns failed", str(cm.exception))
+        self.assertNotIn(KEY, str(cm.exception))
+
+    def test_default_poster_uses_ca_bundle_context(self):
+        import ssl
+        seen = {}
+
+        class Resp:
+            status = 200
+            headers = {}
+            def read(self):
+                return b"{}"
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        def fake(req, timeout=None, context=None):
+            seen["context"] = context
+            return Resp()
+        with mock.patch("urllib.request.urlopen", side_effect=fake):
+            A._default_poster("https://api.acoustid.org/v2/lookup", b"x", {}, 5)
+        self.assertIsInstance(seen["context"], ssl.SSLContext)
+        self.assertEqual(seen["context"].verify_mode, ssl.CERT_REQUIRED)
 
     def test_representative_tracks(self):
         self.assertEqual(A.representative(["a", "b"]), ["a", "b"])

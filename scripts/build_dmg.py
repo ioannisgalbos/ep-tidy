@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import os
 import platform
 import plistlib
@@ -87,8 +88,22 @@ def write_credits(dest: Path) -> Path:
     return dest
 
 
-def pyinstaller_command(icns: Path, work_dir: Path, out_dir: Path, python: str = "") -> list:
-    """The PyInstaller command line for a windowed, one-folder tidy-ep.app."""
+def have_certifi() -> bool:
+    """True when certifi (CA certificates for HTTPS) is installed in the build Python."""
+    try:
+        return importlib.util.find_spec("certifi") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def pyinstaller_command(icns: Path, work_dir: Path, out_dir: Path, python: str = "",
+                        include_certifi=None) -> list:
+    """The PyInstaller command line for a windowed, one-folder tidy-ep.app.
+
+    When certifi is installed (the release workflow installs it), its CA bundle (certifi/cacert.pem)
+    is bundled too, so HTTPS works on Macs where the bundled OpenSSL's own CA path does not exist.
+    include_certifi=None decides from the current Python; True/False forces it (tests).
+    """
     sep = os.pathsep   # ':' on macOS
     cmd = [python or sys.executable, "-m", "PyInstaller",
            "--windowed", "--onedir", "--noconfirm", "--clean",
@@ -101,6 +116,8 @@ def pyinstaller_command(icns: Path, work_dir: Path, out_dir: Path, python: str =
            "--specpath", str(Path(work_dir) / "spec")]
     for pkg in RUNTIME_PACKAGES:
         cmd += ["--collect-submodules", pkg]
+    if have_certifi() if include_certifi is None else include_certifi:
+        cmd += ["--collect-data", "certifi", "--hidden-import", "certifi"]
     cmd += ["--hidden-import", "tidy_ep.gui", "--hidden-import", "tkinter", str(ENTRY)]
     return cmd
 

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from . import __version__
+from .net import ssl_context
 
 RELEASES_API_URL = "https://api.github.com/repos/ioannisgalbos/tidy-ep/releases/latest"
 RELEASES_PAGE_URL = "https://github.com/ioannisgalbos/tidy-ep/releases"
@@ -122,7 +123,7 @@ def check_for_updates(current_version: str = __version__, timeout: float = 5.0,
         "User-Agent": "tidy-ep/%s (https://github.com/ioannisgalbos/tidy-ep)" % current_version,
     })
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -201,7 +202,7 @@ def run_self_update(install_url: str = INSTALL_SCRIPT_URL, timeout: float = 300.
             "User-Agent": "tidy-ep/%s (https://github.com/ioannisgalbos/tidy-ep)" % __version__,
         })
         try:
-            with urllib.request.urlopen(req, timeout=15.0) as resp:
+            with urllib.request.urlopen(req, timeout=15.0, context=ssl_context()) as resp:
                 script = resp.read()
         except Exception as e:   # network, HTTP, timeout ...
             return UpdateInstallResult(False, "Could not download the installer from GitHub (%s). "

@@ -26,6 +26,7 @@ from dataclasses import dataclass, field, asdict
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import __version__
+from .net import ssl_context
 
 USER_AGENT = "tidy-ep/%s ( https://github.com/ioannisgalbos/tidy-ep )" % __version__
 MB_ROOT = "https://musicbrainz.org/ws/2"
@@ -89,7 +90,7 @@ class Query:
 def _default_opener(url: str, headers: Dict[str, str], timeout: float):
     req = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as r:
             return r.status, dict(r.headers.items()), r.read()
     except urllib.error.HTTPError as e:
         try:

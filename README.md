@@ -1,7 +1,8 @@
 # tidy-ep
 
 **Organise your music collection into the folder layout and names you choose.** tidy-ep comes as a
-simple Mac app and as a terminal command, and both use the same engine.
+simple desktop app and as a terminal command. It works on **macOS and Linux**, and both the app
+and the command use the same engine.
 
 ![tidy-ep app window](docs/screenshot.png)
 
@@ -120,11 +121,13 @@ All names in this README are made up.
 
 ---
 
-## Install (macOS)
+## Install (macOS and Linux)
 
-There are three ways to install tidy-ep on a Mac.
+tidy-ep runs on **macOS and Linux**. On a Mac there are three ways to install it: the `.dmg`
+(Option 1), `install.sh` (Option 2) or Homebrew (Option 3). On Linux, use `install.sh` (Option 2);
+the `.dmg` and the Homebrew Cask are macOS-only.
 
-### Option 1: macOS `.dmg` installer (drag and drop, no Terminal needed)
+### Option 1: macOS `.dmg` installer (macOS only, drag and drop, no Terminal needed)
 
 1. Open the [latest release on GitHub](https://github.com/ioannisgalbos/tidy-ep/releases/latest) and download
    the `.dmg` for your Mac: `tidy-ep-<version>-macos-arm64.dmg` for Apple Silicon (M1, M2, M3, M4 ...)
@@ -150,14 +153,20 @@ To update a `.dmg` install, download the new `.dmg` from the release page and dr
 Applications again, replacing the old one. Your settings are kept. The **Check for Updates** window
 in a `.dmg` install points you to the release page instead of offering **Update Now**.
 
-### Option 2: one-line Terminal install (`install.sh`)
+### Option 2: one-line Terminal install (`install.sh`, macOS and Linux)
 
-This option never shows a Gatekeeper warning, because the app is built on your own Mac. It installs both
-**tidy-ep.app** and the `tidy-ep` Terminal command, and it supports the one-click **Update Now** button
-inside the app.
+This option works on both macOS and Linux, and it supports the one-click **Update Now** button inside
+the app. On a Mac it never shows a Gatekeeper warning, because the app is built on your own Mac, and it
+installs both **tidy-ep.app** and the `tidy-ep` Terminal command.
 
-You need Python 3.9 or newer with Tk for the window. With Homebrew, run `brew install python python-tk`.
-You can also use the installer from [python.org](https://www.python.org/downloads/macos/).
+You need Python 3.9 or newer with Tk for the window. On a Mac, run `brew install python python-tk` with
+Homebrew, or use the installer from [python.org](https://www.python.org/downloads/macos/).
+
+**On Linux**, `install.sh` automatically skips the macOS `.app` bundle and installs the `tidy-ep`
+Terminal command and the `tidy-ep-gui` launcher (open the window with `tidy-ep --gui` or `tidy-ep-gui`).
+The window needs Tkinter; install it with `sudo apt install python3-tk` on Debian/Ubuntu,
+`sudo dnf install python3-tkinter` on Fedora, or your distro's Tk package. The `tidy-ep` Terminal
+command works headless without Tk.
 
 #### One line in Terminal
 
@@ -173,9 +182,9 @@ cd tidy-ep
 ./install.sh
 ```
 
-### Option 3: Homebrew
+### Option 3: Homebrew (macOS only)
 
-If you use [Homebrew](https://brew.sh), you can install tidy-ep from the
+If you use [Homebrew](https://brew.sh) on a Mac, you can install tidy-ep from the
 [ioannisgalbos/homebrew-tap](https://github.com/ioannisgalbos/homebrew-tap) tap:
 
 ```sh
@@ -199,9 +208,9 @@ scroll down and click **Open Anyway** next to the tidy-ep message. Or run
   needs (`mutagen` and `mediafile`). Your system Python is not touched.
 - Links the commands `tidy-ep`, `tidy-ep-gui`, `ep-tidy` and `ep-import` into `~/bin`. Pass
   `--bin ~/.local/bin` to put them somewhere else. If that folder is not on your `PATH`, the installer
-  prints the line to add to `~/.zshrc`.
-- Creates **`~/Applications/tidy-ep.app`**, with its own icon. Open it from Finder, Spotlight or
-  Launchpad. No Xcode is needed.
+  prints the line to add to `~/.zshrc` (or `~/.bashrc`).
+- On macOS, creates **`~/Applications/tidy-ep.app`**, with its own icon. Open it from Finder, Spotlight or
+  Launchpad. No Xcode is needed. On Linux this step is skipped.
 - Asks where your music is, unless you pass `--root ~/Music`. Existing settings are never overwritten.
 
 Other options: `--no-app`, `--python /path/to/python3`, `--dev` (an editable install, so a `git pull`
@@ -223,9 +232,11 @@ git pull
 ```
 
 ```sh
-# installed with Homebrew
+# installed with Homebrew (macOS)
 brew upgrade --cask tidy-ep
 ```
+
+The `install.sh` commands work the same way on macOS and Linux.
 
 ### Update notifications
 
@@ -253,7 +264,8 @@ The check only reads the public list of releases from GitHub (it sends the app n
 about you or your music) and never installs anything by itself.
 
 To remove tidy-ep, run `./install.sh --uninstall` from a clone. If you installed with the one-line
-command, run `~/.local/share/tidy-ep/src/install.sh --uninstall` instead.
+command, run `~/.local/share/tidy-ep/src/install.sh --uninstall` instead. The same works on macOS and
+Linux. If you installed with Homebrew on a Mac, run `brew uninstall --cask tidy-ep`.
 
 ### Without installing
 
@@ -264,7 +276,7 @@ From a clone, `./tidy-ep --gui` or `./tidy-ep --help` works if your Python has `
 
 ## Using the app
 
-Open **tidy-ep.app**, or run `tidy-ep --gui`. The window follows macOS Light and Dark Mode. It works in four steps:
+Open **tidy-ep.app**, or run `tidy-ep --gui` (or `tidy-ep-gui`; on Linux there is no `.app`). The window follows macOS Light and Dark Mode. It works in four steps:
 
 1. **Folders.** Choose your music folder, then choose what should happen:
    - *Organise in place*: everything is rearranged inside the music folder itself.
@@ -472,8 +484,9 @@ documentation is in [docs/ep-tidy-classic.md](docs/ep-tidy-classic.md).
 ## Troubleshooting
 
 - **The app does not open, or looks broken:** your Python lacks Tk, or has the old Tk 8.5.
-  Run `brew install python python-tk`, then `./install.sh --python /opt/homebrew/bin/python3`.
-  Errors are logged to `~/Library/Logs/tidy-ep.log`.
+  On a Mac, run `brew install python python-tk`, then `./install.sh --python /opt/homebrew/bin/python3`.
+  On Linux, install Tkinter (for example `sudo apt install python3-tk`).
+  Errors from **tidy-ep.app** are logged to `~/Library/Logs/tidy-ep.log`.
 - **`tidy-ep: command not found`:** add `export PATH="$HOME/bin:$PATH"` to `~/.zshrc` and open a new Terminal.
 - **Discogs says "check your Discogs token":** create a new token and save it again. MusicBrainz still works.
 

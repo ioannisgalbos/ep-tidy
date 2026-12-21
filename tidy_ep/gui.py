@@ -394,11 +394,29 @@ class App:
                                 "(readable by you alone).", style="Muted.TLabel", wraplength=480),
             row=3, column=0, columnspan=3, sticky="w")
         self.v_token.trace_add("write", lambda *a: self.changed())
-        add(ttk.Label(tab, text="What to fetch", style="Bold.TLabel"), row=4, column=0, sticky="w", pady=(PAD * 2, 0))
+        self.v_acoustid = tk.BooleanVar(value=s.acoustid_enabled)
+        add(ttk.Checkbutton(tab, text="AcoustID audio fingerprinting - identify untagged/missing-detail tracks by "
+                                     "audio fingerprint (AcoustID)", variable=self.v_acoustid, command=self.changed),
+            row=4, column=0, columnspan=3, sticky="w", pady=(PAD, 0))
+        add(ttk.Label(tab, text="AcoustID API key"), row=5, column=0, sticky="w", padx=(24, 0))
+        self.v_ackey = tk.StringVar(value=s.acoustid_api_key)
+        self.e_ackey = add(ttk.Entry(tab, textvariable=self.v_ackey, show="\u2022", width=38), row=5, column=1, sticky="w")
+        add(ttk.Button(tab, text="Get one", command=lambda: webbrowser.open("https://acoustid.org/new-application")),
+            row=5, column=2, sticky="w", padx=(PAD, 0))
+        self.v_ackey.trace_add("write", lambda *a: self.changed())
+        self.v_fpcalc = tk.StringVar(value="")
+        self.l_fpcalc = add(ttk.Label(tab, textvariable=self.v_fpcalc, style="Muted.TLabel", wraplength=480),
+                            row=6, column=0, columnspan=3, sticky="w", padx=(24, 0))
+        add(ttk.Label(tab, text="Used only as a fallback when the lookup above finds nothing, or when names and tags "
+                                "are missing or generic (e.g. 'Track 01'). AcoustID answers with a MusicBrainz release, "
+                                "so it also works when the source is Discogs only. Free key: acoustid.org/new-application.",
+                      style="Muted.TLabel", wraplength=480), row=7, column=0, columnspan=3, sticky="w", padx=(24, 0))
+        self.refresh_fpcalc_status()
+        add(ttk.Label(tab, text="What to fetch", style="Bold.TLabel"), row=8, column=0, sticky="w", pady=(PAD * 2, 0))
         self.v_ftags = tk.BooleanVar(value=s.fetch_tags)
         add(ttk.Checkbutton(tab, text="Release tags - fill in what is missing:", variable=self.v_ftags, command=self.changed),
-            row=5, column=0, columnspan=3, sticky="w")
-        ff = add(ttk.Frame(tab), row=6, column=0, columnspan=3, sticky="w", padx=(24, 0))
+            row=9, column=0, columnspan=3, sticky="w")
+        ff = add(ttk.Frame(tab), row=10, column=0, columnspan=3, sticky="w", padx=(24, 0))
         self.v_fields = {}
         for i, f in enumerate(TAG_FIELDS):
             v = tk.BooleanVar(value=f in s.tag_fields)
@@ -408,20 +426,20 @@ class App:
             self.meta_widgets.append(cbx)
         self.v_over = tk.BooleanVar(value=s.overwrite_tags)
         add(ttk.Checkbutton(tab, text="Also replace existing tags when the match is almost certain", variable=self.v_over,
-                            command=self.changed), row=7, column=0, columnspan=3, sticky="w", padx=(24, 0))
+                            command=self.changed), row=11, column=0, columnspan=3, sticky="w", padx=(24, 0))
         self.v_cover = tk.BooleanVar(value=s.fetch_cover)
         add(ttk.Checkbutton(tab, text="Release artwork - download the front cover when a release has none", variable=self.v_cover,
-                            command=self.changed), row=8, column=0, columnspan=3, sticky="w", pady=(PAD, 0))
+                            command=self.changed), row=12, column=0, columnspan=3, sticky="w", pady=(PAD, 0))
         self.v_imgs = tk.BooleanVar(value=s.extra_images)
         add(ttk.Checkbutton(tab, text="Extra images too (back cover, labels ...) when the release has no artwork yet", variable=self.v_imgs,
-                            command=self.changed), row=9, column=0, columnspan=3, sticky="w", padx=(24, 0))
+                            command=self.changed), row=13, column=0, columnspan=3, sticky="w", padx=(24, 0))
         self.v_info = tk.BooleanVar(value=s.write_info)
         add(ttk.Checkbutton(tab, text="Release info file - write an info .txt (label, catno, year, genre, tracklist, link)",
-                            variable=self.v_info, command=self.changed), row=10, column=0, columnspan=3, sticky="w", pady=(PAD, 0))
+                            variable=self.v_info, command=self.changed), row=14, column=0, columnspan=3, sticky="w", pady=(PAD, 0))
         add(ttk.Label(tab, text="Matches are scored; a doubtful match is ignored rather than written. Results are cached, "
                                 "so the real run after a Dry Run does not look everything up again. Online lookups are "
                                 "limited to about one per second, which is what makes big collections slow.",
-                      style="Muted.TLabel", wraplength=480), row=11, column=0, columnspan=3, sticky="w", pady=(PAD * 2, 0))
+                      style="Muted.TLabel", wraplength=480), row=15, column=0, columnspan=3, sticky="w", pady=(PAD * 2, 0))
 
         # ---------------------------------------------------------- preview
         pf = ttk.LabelFrame(right, text="Preview (example releases)", padding=PAD)
@@ -527,12 +545,27 @@ class App:
         s.metadata_enabled = self.v_meta.get()
         s.provider = self.prov_names.get(self.v_prov.get(), "both")
         s.discogs_token = self.v_token.get().strip()
+        s.acoustid_enabled = self.v_acoustid.get()
+        s.acoustid_api_key = self.v_ackey.get().strip()
         s.fetch_tags = self.v_ftags.get()
         s.tag_fields = [f for f, v in self.v_fields.items() if v.get()]
         s.overwrite_tags = self.v_over.get()
         s.fetch_cover = self.v_cover.get()
         s.extra_images = self.v_imgs.get()
         s.write_info = self.v_info.get()
+
+    def refresh_fpcalc_status(self):
+        """Subtle hint under the AcoustID key: is Chromaprint's fpcalc installed?"""
+        from . import acoustid
+        try:
+            found = acoustid.find_fpcalc()
+        except Exception:
+            found = None
+        if found:
+            self.v_fpcalc.set("fpcalc ready (%s)" % found)
+        else:
+            self.v_fpcalc.set("fpcalc not found \u2014 install with brew install chromaprint (macOS) or "
+                              "sudo apt install libchromaprint-tools (Linux)")
 
     def changed(self):
         self.collect()

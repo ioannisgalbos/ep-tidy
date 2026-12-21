@@ -65,6 +65,7 @@ class ReleaseInfo:
     tracklist: List[Tuple[str, str, str]] = field(default_factory=list)   # (position, title, duration)
     images: List[Tuple[str, str]] = field(default_factory=list)           # (url, kind) kind: front/back/other
     score: float = 0.0
+    via: str = ""                    # "acoustid" when the audio fingerprint pointed at this release
 
     def to_dict(self):
         return asdict(self)
@@ -485,6 +486,28 @@ class MetadataOptions:
     max_images: int = 6
     write_info: bool = True
     min_confidence: float = MIN_CONFIDENCE
+    acoustid_enabled: bool = False         # fingerprint audio with AcoustID when the normal lookup finds nothing
+    acoustid_api_key: str = ""
+
+
+GENERIC_NAME_RE = re.compile(
+    r"^(?:unknown(?:\s+(?:artist|album|title|release))?|untitled|no\s+(?:title|name)|track\s*\d*|"
+    r"audio\s*track(?:\s*\d+)?|untitled\s*\d+|new\s+folder|music|downloads?)$", re.I)
+
+
+def is_generic_name(s) -> bool:
+    """'Track 01', 'Unknown Artist', 'Untitled' ... or nothing at all."""
+    s = re.sub(r"\s+", " ", str(s or "")).strip()
+    return not s or bool(GENERIC_NAME_RE.match(s))
+
+
+def missing_details(artist: str, release: str, track_titles: List[str] = ()) -> bool:
+    """True when a release has missing or generic names: no (or generic) artist or release title,
+    or most of its track titles are generic ('Track 01')."""
+    if is_generic_name(artist) or is_generic_name(release):
+        return True
+    titles = [t for t in track_titles]
+    return bool(titles) and sum(1 for t in titles if is_generic_name(t)) * 2 > len(titles)
 
 
 class MetadataEngine:
@@ -501,6 +524,9 @@ class MetadataEngine:
         self.log = log
         self._warned = set()
         self._memo: Dict[str, Optional[ReleaseInfo]] = {}
+        self.cache_dir = cache_dir
+        self.acoustid = None               # AcoustIDClient, created on first use
+        self._acoustid_checked = False
 
     def providers(self):
         p = self.opts.provider
@@ -522,7 +548,70 @@ class MetadataEngine:
     def _redact(self, msg: str) -> str:
         if self.opts.discogs_token:
             msg = msg.replace(self.opts.discogs_token, "***")
+        if self.opts.acoustid_api_key:
+            msg = msg.replace(self.opts.acoustid_api_key, "***")
         return msg
+
+    # ---------------------------------------------------------- AcoustID fallback
+    def acoustid_client(self):
+        """The AcoustID client, or None (with one clear note) when it cannot be used."""
+        if not self.opts.acoustid_enabled:
+            return None
+        if self._acoustid_checked:
+            return self.acoustid
+        self._acoustid_checked = True
+        from . import acoustid as A
+        if not self.opts.acoustid_api_key:
+            self._warn_once("acoustid-key", "AcoustID audio fingerprinting is on, but no AcoustID API key is set "
+                            "(get a free one at https://acoustid.org/new-application); continuing without it.")
+            return None
+        fpcalc = A.find_fpcalc()
+        if not fpcalc:
+            self._warn_once("acoustid-fpcalc", "AcoustID audio fingerprinting is on, but Chromaprint's fpcalc was not "
+                            "found - %s; continuing without it." % A.FPCALC_INSTALL_HINT)
+            return None
+        self.acoustid = A.AcoustIDClient(self.opts.acoustid_api_key, self.cache_dir or self.http.cache_dir,
+                                         fpcalc_path=fpcalc, sleep=self.http.sleep, cancelled=self.http.cancelled)
+        return self.acoustid
+
+    def acoustid_fallback(self, paths: List[str]) -> Tuple[Optional[ReleaseInfo], List[str]]:
+        """Identify audio files by fingerprint and fetch the matching MusicBrainz release. Never raises
+        (except when the run is cancelled)."""
+        client = self.acoustid_client()
+        if client is None or not paths:
+            return None, []
+        try:
+            match, notes = client.identify(paths)
+        except FetchError as e:
+            if str(e) == "cancelled":
+                raise
+            return None, ["acoustid: lookup failed: %s" % self._redact(str(e))]
+        except Exception as e:
+            return None, ["acoustid: lookup failed (%s)" % e.__class__.__name__]
+        if not match:
+            return None, notes + ["acoustid: no confident fingerprint match"]
+        if not match.release_id:
+            # a recording without any release: at least its artist and title are known
+            info = ReleaseInfo(source="acoustid", id=match.recording_id, url="https://acoustid.org/",
+                               artist=match.recording_artist, title=match.recording_title,
+                               score=match.score, via="acoustid")
+            return info, notes + ["acoustid: fingerprint matched the recording '%s - %s', but no release is linked to it"
+                                  % (match.recording_artist, match.recording_title)]
+        try:
+            info = self.mb.details(match.release_id)
+        except FetchError as e:
+            if str(e) == "cancelled":
+                raise
+            return None, notes + ["acoustid: could not fetch the MusicBrainz release (%s)" % self._redact(str(e))]
+        except Exception as e:
+            return None, notes + ["acoustid: could not fetch the MusicBrainz release (%s)" % e.__class__.__name__]
+        if not info:
+            return None, notes + ["acoustid: MusicBrainz has no release %s" % match.release_id]
+        info.score = match.score
+        info.via = "acoustid"
+        if match.tracks > 1:
+            notes.append("acoustid: %d of %d fingerprinted tracks point at this release" % (match.votes, match.tracks))
+        return info, notes
 
     def lookup(self, q: Query) -> Tuple[Optional[ReleaseInfo], List[str]]:
         """Best confident match, plus notes. Never raises."""
@@ -582,17 +671,24 @@ class MetadataEngine:
 
     def merge(self, current: Dict[str, str], info: ReleaseInfo) -> Dict[str, str]:
         """Return the tag fields to change. Fills missing values; overwrites only when allowed and very confident."""
-        if not (self.opts.fetch_tags and info):
+        if not info:
             return {}
+        generic_ok = info.via == "acoustid"
+        if not self.opts.fetch_tags and not generic_ok:
+            return {}
+        fields = self.opts.tag_fields
+        if generic_ok:
+            # a fingerprint match may also replace placeholder names such as "Unknown Artist" / "Untitled"
+            fields = tuple(dict.fromkeys(tuple(fields) + ("artist", "release")))
         online = dict(artist=info.artist, release=info.title, label=info.label, catno=info.catno,
                       year=str(info.year) if info.year else "", genre=info.genre)
         changes = {}
-        for f in self.opts.tag_fields:
+        for f in fields:
             new = (online.get(f) or "").strip()
             if not new:
                 continue
             old = str(current.get(f) or "").strip()
-            if not old:
+            if not old or (generic_ok and is_generic_name(old) and not is_generic_name(new)):
                 changes[f] = new
             elif self.opts.overwrite_tags and info.score >= 0.9 and _fold(old) != _fold(new):
                 changes[f] = new

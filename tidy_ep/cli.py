@@ -71,6 +71,17 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--fetch", metavar="WHAT", help="comma list of: tags, cover, images, info (default: tags,cover,info)")
     g.add_argument("--tag-fields", metavar="FIELDS", help="tags that may be filled: " + ",".join(TAG_FIELDS))
     g.add_argument("--overwrite-tags", action="store_true", default=None, help="replace existing tags on a very confident match")
+    ag = g.add_mutually_exclusive_group()
+    ag.add_argument("--acoustid", dest="acoustid", action="store_true", default=None,
+                    help="with --metadata: when Discogs / MusicBrainz find nothing (or names and tags are missing or "
+                         "generic, like 'Track 01'), identify the audio by its AcoustID fingerprint and use the "
+                         "MusicBrainz release it points at; needs an AcoustID API key and Chromaprint's fpcalc")
+    ag.add_argument("--no-acoustid", dest="acoustid", action="store_false", help="no AcoustID fingerprinting (default)")
+    g.add_argument("--acoustid-key", metavar="KEY",
+                   help="AcoustID application API key (free at https://acoustid.org/new-application); "
+                        "ACOUSTID_API_KEY in the environment works too")
+    g.add_argument("--set-acoustid-key", nargs="?", const="-", metavar="KEY",
+                   help="save your AcoustID API key (asks for it when no KEY is given)")
     g.add_argument("--set-discogs-token", nargs="?", const="-", metavar="TOKEN",
                    help="save your Discogs personal access token (asks for it when no TOKEN is given)")
     g = ap.add_argument_group("other")
@@ -132,6 +143,10 @@ def settings_from_args(a, s: cfg.Settings) -> cfg.Settings:
         s.tag_fields = fs
     if a.overwrite_tags:
         s.overwrite_tags = True
+    if a.acoustid is not None:
+        s.acoustid_enabled = a.acoustid
+    if a.acoustid_key is not None:
+        s.acoustid_api_key = a.acoustid_key.strip()
     return s
 
 
@@ -191,6 +206,14 @@ def main(argv=None) -> int:
         s.discogs_token = tok
         path = cfg.save(s)
         print("Discogs token %s in %s (readable only by you)." % ("saved" if tok else "removed", path))
+        return 0
+    if a.set_acoustid_key is not None:
+        key = a.set_acoustid_key
+        if key == "-":
+            key = getpass.getpass("AcoustID API key (input hidden): ").strip()
+        s.acoustid_api_key = key
+        path = cfg.save(s)
+        print("AcoustID API key %s in %s (readable only by you)." % ("saved" if key else "removed", path))
         return 0
     if a.show_config:
         print(json.dumps(s.public_dict(), indent=2, ensure_ascii=False))

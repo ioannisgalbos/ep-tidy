@@ -28,7 +28,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from . import core
 from .config import config_dir, ARTWORK_NAMINGS
 from .formats import FormatSpec, render, render_hierarchy, release_values, safe_text, initial_of
-from .metadata import MetadataEngine, MetadataOptions, Query, ReleaseInfo, info_text, INFO_MARKER
+from .metadata import MetadataEngine, MetadataOptions, Query, ReleaseInfo, info_text, INFO_MARKER, missing_details
 
 ENGINE_LOCK = threading.Lock()   # the tag/naming helpers in core use module-level settings
 JUNK_NAMES = core.JUNK_NAMES
@@ -286,6 +286,10 @@ class Organizer:
         self.log("track names:  %s" % f.track_format)
         if self.meta:
             self.log("metadata:     on (%s)" % o.metadata.provider)
+            if o.metadata.acoustid_enabled:
+                self.meta.acoustid_client()   # one clear note now if the API key or fpcalc is missing
+                if self.meta.acoustid:
+                    self.log("acoustid:     on (fingerprint fallback for releases the lookup cannot identify)")
         self.log("finding releases ...")
         exclude = [root] if o.mode != "inplace" else []
         exclude.append(self.conf_dir)
@@ -401,6 +405,17 @@ class Organizer:
                       catno=cur["catno"], year=int(cur["year"] or 0), tracks=len(tracks), va=bool(info["va"]))
             online, notes = self.meta.lookup(q)
             flags += notes
+            if self.meta.opts.acoustid_enabled and (online is None or missing_details(
+                    cur["artist"] if not info["va"] else "VA", cur["release"],
+                    [t["title"] or t["fn"].get("title", "") for t in tracks])):
+                # fallback: identify the audio itself (also works when Discogs is the chosen source,
+                # because AcoustID answers with MusicBrainz release IDs)
+                fp_info, fp_notes = self.meta.acoustid_fallback([t["path"] for t in tracks])
+                if fp_info:
+                    online = fp_info
+                    # the fingerprint found it, so "no match found online" is no longer true
+                    flags = [x for x in flags if x != "metadata: no match found online"]
+                flags += fp_notes
             if online:
                 self.stats["matched"] += 1
                 changes = self.meta.merge(cur, online)
@@ -594,6 +609,8 @@ class Organizer:
                                            else "(removed: moved to the undo stash)"))
         if online:
             src_name = "Discogs" if online.source == "discogs" else "MusicBrainz"
+            if online.via == "acoustid":
+                src_name = "AcoustID fingerprint -> " + (src_name if online.source != "acoustid" else "recording")
             self.log("     metadata: %s match %.0f%% (%s)%s" % (src_name, online.score * 100, online.url,
                      ("; filled: " + ", ".join("%s=%s" % kv for kv in changes.items())) if changes else ""))
         if need_tags and not file_moves and not downloads and not info_dst:

@@ -1,7 +1,7 @@
 """User settings for tidy-ep (shared by the GUI and the command line).
 
 Stored in ~/.config/tidy-ep/config.json (or $TIDY_EP_CONFIG_DIR/config.json). The file is
-created with permissions 0600 because it may hold your Discogs token.
+created with permissions 0600 because it may hold your Discogs token or AcoustID API key.
 """
 from __future__ import annotations
 
@@ -50,6 +50,8 @@ class Settings:
     metadata_enabled: bool = False
     provider: str = "both"
     discogs_token: str = ""
+    acoustid_enabled: bool = False          # identify untagged / missing-detail releases by audio fingerprint
+    acoustid_api_key: str = ""
     fetch_tags: bool = True
     tag_fields: List[str] = field(default_factory=lambda: list(DEFAULT_TAG_FIELDS))
     overwrite_tags: bool = False
@@ -69,7 +71,9 @@ class Settings:
                                discogs_token=token, fetch_tags=self.fetch_tags,
                                tag_fields=tuple(f for f in self.tag_fields if f in TAG_FIELDS),
                                overwrite_tags=self.overwrite_tags, fetch_cover=self.fetch_cover,
-                               extra_images=self.extra_images, write_info=self.write_info)
+                               extra_images=self.extra_images, write_info=self.write_info,
+                               acoustid_enabled=self.acoustid_enabled,
+                               acoustid_api_key=(self.acoustid_api_key or os.environ.get("ACOUSTID_API_KEY", "")).strip())
 
     def apply_preset(self, key: str) -> None:
         p = PRESETS[key]
@@ -114,6 +118,8 @@ class Settings:
         d = self.to_dict()
         if d.get("discogs_token"):
             d["discogs_token"] = "*** (set)"
+        if d.get("acoustid_api_key"):
+            d["acoustid_api_key"] = "*** (set)"
         return d
 
 

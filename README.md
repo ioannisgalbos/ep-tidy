@@ -349,7 +349,7 @@ Presets (`tidy-ep --list-presets`):
 | `initial` | `<music>/<A-Z>/<artist>/<year> - <release> [<label catno>]` |
 | `flat` | `<music>/<artist> - <release> [<label catno>] <year>` |
 
-## Online metadata (Discogs and MusicBrainz)
+## Online metadata (Discogs, MusicBrainz and AcoustID)
 
 This is off by default. When you switch it on, you choose:
 
@@ -379,6 +379,51 @@ network fails, tidy-ep notes it and carries on with the next release.
 
 Tip: a catalogue number in your tags gives much better matches. Without one, tidy-ep cannot tell
 pressings apart, which is why it only *fills gaps* by default.
+
+### AcoustID audio fingerprinting (optional fallback)
+
+Some files have nothing useful to search for: no artist or album, or placeholder names such as
+`Track 01`, `Unknown Artist` or `Untitled`. For those, tidy-ep can listen to the audio itself.
+[AcoustID](https://acoustid.org/) identifies a track by an acoustic fingerprint computed by
+Chromaprint's `fpcalc` tool, and answers with MusicBrainz recording and release IDs. tidy-ep then
+fetches that MusicBrainz release exactly as a normal MusicBrainz match, so artist, album, label,
+catno, year, genre, tracklist and Cover Art Archive artwork are filled in the same way.
+
+- **When it runs:** only as a fallback, when the normal Discogs / MusicBrainz lookup finds no match,
+  or when a release's artist or title is missing or generic. Well-tagged releases are never
+  fingerprinted, so they stay just as fast.
+- **Discogs only:** AcoustID also works when the source is *Discogs only*, because it resolves to a
+  MusicBrainz release and tidy-ep fetches that release from MusicBrainz.
+- **Placeholder names:** when the fingerprint identifies a release, placeholder artist and release
+  names (`Unknown Artist`, `Untitled`) are replaced by the real ones, even if artist and release are
+  not in your chosen tag fields. Real existing names are kept.
+- **Speed:** for a release folder, up to three tracks (first, middle and last) are fingerprinted, and
+  the MusicBrainz release that most of them agree on wins. Matches below 50% confidence are ignored.
+  Fingerprints and lookups are cached in `~/.config/tidy-ep/cache/acoustid`, so the real run after a
+  Dry Run does not fingerprint or look anything up again. AcoustID is asked at most 3 times a second.
+
+To use it you need two things:
+
+1. **Chromaprint's `fpcalc`**, which is not bundled with tidy-ep:
+
+       brew install chromaprint                    # macOS
+       sudo apt install libchromaprint-tools       # Debian / Ubuntu
+
+   tidy-ep finds `fpcalc` on your `PATH`, and also in `/opt/homebrew/bin` and `/usr/local/bin`, so the
+   macOS app finds a Homebrew install too. The Metadata tab shows whether `fpcalc` was found.
+2. **A free AcoustID API key** from
+   [acoustid.org/new-application](https://acoustid.org/new-application). Paste it in the Metadata tab,
+   run `tidy-ep --set-acoustid-key` (it asks without echoing), or set `ACOUSTID_API_KEY`. Like the
+   Discogs token, it is stored only in `config.json` (`0600`) and never written to logs or the cache.
+
+In the app, tick *Look releases up online* and then *AcoustID audio fingerprinting*. On the command
+line:
+
+    tidy-ep ~/Music --metadata --acoustid --dry-run
+    tidy-ep ~/Music --metadata --provider discogs --acoustid --acoustid-key YOUR_KEY --dry-run
+
+If AcoustID is switched on but `fpcalc` or the API key is missing, tidy-ep writes one note and carries
+on with the normal lookup.
 
 ## Terminal
 
@@ -471,6 +516,7 @@ documentation is in [docs/ep-tidy-classic.md](docs/ep-tidy-classic.md).
   "lowercase": false,
   "metadata_enabled": false,
   "provider": "both",
+  "acoustid_enabled": false,
   "fetch_tags": true,
   "tag_fields": ["label", "catno", "year", "genre"],
   "fetch_cover": true,

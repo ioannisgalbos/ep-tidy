@@ -114,6 +114,15 @@ class ClientTests(Base):
         kw.setdefault("sleep", lambda s: None)
         return A.AcoustIDClient(KEY, kw.pop("cache", None), poster=poster, **kw)
 
+    def test_empty_key_passed_directly_stays_empty_and_skips_lookup(self):
+        # AcoustIDClient does not substitute the built-in key: an explicitly empty key means no lookup.
+        # The built-in default is applied earlier, when the settings are resolved (Settings.acoustid_key).
+        p = FakePoster([(200, answer((0.9, [REL_A], "T", "A")))])
+        c = A.AcoustIDClient("", None, poster=p, sleep=lambda s: None)
+        self.assertEqual(c.api_key, "")
+        self.assertIsNone(c.lookup(200, "AQAA"))
+        self.assertEqual(p.calls, [])
+
     def test_post_form_body(self):
         p = FakePoster([(200, answer((0.9, [REL_A], "T", "A")))])
         c = self.client(p)
@@ -284,6 +293,16 @@ class FallbackTests(Base):
         info, notes = e.acoustid_fallback([f])
         self.assertEqual((info.source, info.artist, info.title), ("acoustid", "Some Artist", "Lonely Song"))
 
+    def test_builtin_default_key_reaches_the_engine(self):
+        s = cfg.Settings(metadata_enabled=True, acoustid_enabled=True)
+        http = M.Http(None, opener=mb_release_web(), sleep=lambda s: None)
+        e = M.MetadataEngine(s.metadata(), http=http, log=self.logs.append)
+        with mock.patch.object(A, "find_fpcalc", return_value="/usr/bin/fpcalc"):
+            client = e.acoustid_client()
+        self.assertIsNotNone(client)
+        self.assertEqual(client.api_key, A.DEFAULT_ACOUSTID_API_KEY)
+        self.assertFalse([l for l in self.logs if "AcoustID API key" in l])
+
     def test_missing_key_warns_once(self):
         e = self.engine(mb_release_web(), FakePoster([(200, answer())]), acoustid_api_key="")
         self.assertIsNone(e.acoustid_client())
@@ -418,16 +437,81 @@ class ConfigCliTests(Base):
         self.assertEqual(t.metadata().acoustid_api_key, KEY)
         self.assertEqual(t.public_dict()["acoustid_api_key"], "*** (set)")
 
-    def test_env_fallback(self):
+    def test_env_overrides_saved_key(self):
         with mock.patch.dict(os.environ, {"ACOUSTID_API_KEY": "envkey"}):
             self.assertEqual(cfg.Settings().metadata().acoustid_api_key, "envkey")
-            self.assertEqual(cfg.Settings(acoustid_api_key="saved").metadata().acoustid_api_key, "saved")
+            self.assertEqual(cfg.Settings(acoustid_api_key="saved").metadata().acoustid_api_key, "envkey")
+        self.assertEqual(cfg.Settings(acoustid_api_key="saved").metadata().acoustid_api_key, "saved")
+
+    def test_builtin_default_key_used_when_nothing_else_is_set(self):
+        self.assertEqual(A.DEFAULT_ACOUSTID_API_KEY, "EbRN5rnsBC")
+        s = cfg.Settings()
+        self.assertEqual(s.acoustid_api_key, "")                 # config.json stays clean
+        self.assertEqual(s.acoustid_key(), (A.DEFAULT_ACOUSTID_API_KEY, "default"))
+        self.assertEqual(s.metadata().acoustid_api_key, A.DEFAULT_ACOUSTID_API_KEY)
+        self.assertEqual(s.public_dict()["acoustid_api_key"], "(built-in default)")
+        with mock.patch.dict(os.environ, {"ACOUSTID_API_KEY": "  "}):
+            self.assertEqual(s.metadata().acoustid_api_key, A.DEFAULT_ACOUSTID_API_KEY)
+        # saving the defaults does not write the built-in key into config.json
+        import json
+        with open(cfg.save(s)) as fh:
+            self.assertEqual(json.load(fh)["acoustid_api_key"], "")
+
+    def test_custom_keys_override_builtin_default_in_order(self):
+        ap = cli.build_parser()
+
+        def resolve(args, saved=""):
+            s = cli.settings_from_args(ap.parse_args(args), cfg.Settings(acoustid_api_key=saved))
+            return s.acoustid_key(), s.metadata().acoustid_api_key
+
+        self.assertEqual(resolve([]), ((A.DEFAULT_ACOUSTID_API_KEY, "default"), A.DEFAULT_ACOUSTID_API_KEY))
+        self.assertEqual(resolve([], saved="saved"), (("saved", "config"), "saved"))
+        with mock.patch.dict(os.environ, {"ACOUSTID_API_KEY": "envkey"}):
+            self.assertEqual(resolve([]), (("envkey", "env"), "envkey"))
+            self.assertEqual(resolve([], saved="saved"), (("envkey", "env"), "envkey"))
+            self.assertEqual(resolve(["--acoustid-key", "cli"]), (("cli", "cli"), "cli"))
+            self.assertEqual(resolve(["--acoustid-key", "cli"], saved="saved"), (("cli", "cli"), "cli"))
+        self.assertEqual(resolve(["--acoustid-key", " cli "], saved="saved"), (("cli", "cli"), "cli"))
+
+    def test_show_config_reports_key_source_without_revealing_keys(self):
+        import io, contextlib
+
+        def show(args=()):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(cli.main(["--show-config"] + list(args)), 0)
+            return buf.getvalue()
+
+        out = show()
+        self.assertIn('"acoustid_api_key": "(built-in default)"', out)
+        self.assertNotIn(A.DEFAULT_ACOUSTID_API_KEY, out)
+        cfg.save(cfg.Settings(acoustid_api_key=KEY))
+        out = show()
+        self.assertIn('"acoustid_api_key": "*** (set)"', out)
+        self.assertNotIn(KEY, out)
+        with mock.patch.dict(os.environ, {"ACOUSTID_API_KEY": "envkey"}):
+            out = show()
+            self.assertIn("*** (set by ACOUSTID_API_KEY)", out)
+            self.assertNotIn("envkey", out)
+        out = show(["--acoustid-key", "clikey"])
+        self.assertIn("*** (set by --acoustid-key)", out)
+        self.assertNotIn("clikey", out)
+
+    def test_cli_key_is_only_saved_with_save(self):
+        import io, contextlib
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["--show-config", "--acoustid-key", "clikey"])
+        self.assertFalse(os.path.exists(cfg.config_path()))
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main([self.tmp, "--dry-run", "--save", "--acoustid-key", "clikey"])
+        self.assertEqual(cfg.load().acoustid_api_key, "clikey")
 
     def test_cli_flags(self):
         ap = cli.build_parser()
         s = cli.settings_from_args(ap.parse_args(["--metadata", "--acoustid", "--acoustid-key", " k1 "]), cfg.Settings())
         self.assertTrue(s.acoustid_enabled)
-        self.assertEqual(s.acoustid_api_key, "k1")
+        self.assertEqual(s.acoustid_api_key, "")          # the saved key is untouched
+        self.assertEqual(s.metadata().acoustid_api_key, "k1")
         s = cli.settings_from_args(ap.parse_args(["--no-acoustid"]), s)
         self.assertFalse(s.acoustid_enabled)
         o = cli.options_from_settings(cli.settings_from_args(ap.parse_args(["--acoustid"]), cfg.Settings()), True)

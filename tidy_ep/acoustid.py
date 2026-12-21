@@ -49,6 +49,13 @@ FPCALC_INSTALL_HINT = ("install it with 'brew install chromaprint' (macOS) or "
 CACHE_TTL = 90 * 24 * 3600
 CACHE_SUBDIR = "acoustid"
 
+# tidy-ep's registered open-source AcoustID Application API key (the "Application API key" listed for
+# tidy-ep at https://acoustid.org/my-applications). AcoustID intends application keys to ship inside
+# lookup clients like this one, so users do not each have to register an application. Anyone can
+# override it with their own key: --acoustid-key, the ACOUSTID_API_KEY environment variable, or the
+# AcoustID API key field in the app / config.json. (This is not a personal AcoustID account key.)
+DEFAULT_ACOUSTID_API_KEY = "EbRN5rnsBC"
+
 
 # ------------------------------------------------------------------ fpcalc
 def _executable(p: str) -> bool:
@@ -423,3 +430,21 @@ class AcoustIDClient:
         if failed_fp and not answers:
             notes.append("acoustid: could not fingerprint the audio (%d file%s)" % (failed_fp, "" if failed_fp == 1 else "s"))
         return choose_release(answers), notes
+
+
+# ------------------------------------------------------------------ API key
+def resolve_api_key(cli_key: Optional[str] = None, config_key: str = "") -> Tuple[str, str]:
+    """Which AcoustID application key to use, and where it came from.
+
+    Precedence: --acoustid-key (cli_key) -> ACOUSTID_API_KEY in the environment -> the key saved in
+    config.json (config_key) -> DEFAULT_ACOUSTID_API_KEY. Returns (key, source), where source is one
+    of "cli", "env", "config" or "default".
+    """
+    if (cli_key or "").strip():
+        return cli_key.strip(), "cli"
+    env = os.environ.get("ACOUSTID_API_KEY", "").strip()
+    if env:
+        return env, "env"
+    if (config_key or "").strip():
+        return config_key.strip(), "config"
+    return DEFAULT_ACOUSTID_API_KEY, "default"

@@ -398,6 +398,15 @@ python3 tests/run_all.py          # all tests (on Linux: xvfb-run python3 tests/
 You need Python with `mutagen` and `mediafile`, plus `ffmpeg`. The tests build tiny silent audio files
 in a temporary folder and never touch your music or settings. See [tests/README.md](tests/README.md).
 
+## Credits / Icon License
+
+The tidy-ep app icon is **[LP Vinyl Symbol Icon](https://commons.wikimedia.org/wiki/File:LP_Vinyl_Symbol_Icon.png)**
+by **Franci98my** on Wikimedia Commons, licensed under
+[Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/).
+It was resized, given a transparent margin and adapted for macOS (Dock, app bundle and About window).
+The same credit appears in the **About tidy-ep** window. The MIT licence below covers tidy-ep's own code;
+the icon stays under CC BY 4.0.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

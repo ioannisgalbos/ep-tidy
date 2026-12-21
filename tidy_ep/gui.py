@@ -15,7 +15,7 @@ try:
 except ImportError:   # pragma: no cover - depends on the Python build
     tk = None
 
-from . import __version__, HOMEPAGE, COPYRIGHT, LICENSE, DESCRIPTION, CREDITS
+from . import __version__, HOMEPAGE, COPYRIGHT, LICENSE, DESCRIPTION, CREDITS, ICON_CREDIT
 from . import config as cfg
 from .config import MODES, ARTWORK_NAMINGS
 from .formats import FIELDS, PRESETS
@@ -457,12 +457,14 @@ class App:
         st.configure("Title.TLabel", font=("Helvetica", 18, "bold"))
         st.configure("Bold.TLabel", font=("Helvetica", 12, "bold"))
         st.configure("AboutTitle.TLabel", font=("Helvetica", 22, "bold"))
+        st.configure("AboutSmall.TLabel", font=("Helvetica", 10))
 
     def apply_palette(self):
         """Colour every custom surface for the current appearance, always background AND foreground."""
         p = self.pal
         st = ttk.Style(self.root)
         st.configure("Muted.TLabel", foreground=p["muted"])
+        st.configure("AboutSmall.TLabel", foreground=p["muted"])
         st.configure("Warn.TLabel", foreground=p["warn"])
         st.configure("Error.TLabel", foreground=p["error"])
         st.configure("Link.TLabel", foreground=p["link"], font=("Helvetica", 12, "underline"))
@@ -746,6 +748,7 @@ class App:
         ttk.Separator(f, orient="horizontal").pack(fill="x", pady=(16, 10))
         ttk.Label(f, text="%s\n%s" % (COPYRIGHT.replace("Copyright ", ""), LICENSE), style="Muted.TLabel",
                   justify="center").pack()
+        ttk.Label(f, text=ICON_CREDIT, style="AboutSmall.TLabel", justify="center").pack(pady=(8, 0))
         close = ttk.Button(f, text="Close", command=w.destroy, default="active")
         close.pack(pady=(16, 0))
         w.bind("<Escape>", lambda e: w.destroy())

@@ -621,7 +621,7 @@ class AboutDialogTests(unittest.TestCase):
         texts = [str(c.cget("text")) for c in labels]
         self.assertIn("tidy-ep", texts)
         self.assertIn("Version %s" % tidy_ep.__version__, texts)
-        self.assertIn("Version 2.0.0", texts)
+        self.assertIn("Version 2.1.0", texts)
         self.assertIn(tidy_ep.DESCRIPTION, texts)
         self.assertTrue(tidy_ep.DESCRIPTION.startswith("Music collection organiser for macOS & Terminal"))
         self.assertIn("\u00a9 2026 Ioannis Galbos\nMIT License", texts)
